@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { AlertTriangle, CheckCircle2, Clock3, FilterX, Loader2, Search, ShieldAlert } from "lucide-react"
+import { AlertTriangle, CheckCircle2, Clock3, FilterX, Loader2, Search, ShieldAlert, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -11,6 +11,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
 import { type SupervisionFindingRow, useSupervisionFindings } from "@/hooks/use-supervision-findings"
+import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog"
+import { useUser } from "@/supabase"
 
 const ALL = "TODOS"
 
@@ -42,7 +44,9 @@ function dateInputToIso(value: string) {
 
 export default function SupervisionFindingsPage() {
   const { toast } = useToast()
-  const { findings, assignees, isLoading, error, updateFinding } = useSupervisionFindings()
+  const { user } = useUser()
+  const { findings, assignees, isLoading, error, updateFinding, deleteFinding } = useSupervisionFindings()
+  const canDeleteFindings = Number(user?.roleLevel ?? 0) >= 4
   const [search, setSearch] = useState("")
   const [statusFilter, setStatusFilter] = useState(ALL)
   const [severityFilter, setSeverityFilter] = useState(ALL)
@@ -55,6 +59,8 @@ export default function SupervisionFindingsPage() {
   const [dueDate, setDueDate] = useState("")
   const [correctiveAction, setCorrectiveAction] = useState("")
   const [isSaving, setIsSaving] = useState(false)
+  const [deleteId, setDeleteId] = useState<string | null>(null)
+  const [isDeleting, setIsDeleting] = useState(false)
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -135,6 +141,19 @@ export default function SupervisionFindingsPage() {
     }
   }
 
+  const handleDelete = async () => {
+    if (!deleteId || !canDeleteFindings || isDeleting) return
+    setIsDeleting(true)
+    try {
+      await deleteFinding(deleteId)
+      toast({ title: "Hallazgo eliminado", description: "El registro fue eliminado correctamente." })
+    } catch (nextError) {
+      toast({ title: "No se pudo eliminar", description: nextError instanceof Error ? nextError.message : "Intente nuevamente.", variant: "destructive" })
+    } finally {
+      setIsDeleting(false)
+    }
+  }
+
   return (
     <div className="p-4 md:p-8 max-w-7xl mx-auto space-y-6 animate-in fade-in duration-300">
       <div>
@@ -181,7 +200,14 @@ export default function SupervisionFindingsPage() {
                 <div key={finding.id} className="p-4 grid grid-cols-1 lg:grid-cols-[1.3fr_1fr_auto] gap-3 lg:items-center hover:bg-white/[0.02]">
                   <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className={`px-2 py-0.5 text-[8px] font-black uppercase rounded ${finding.severity === "CRITICA" ? "bg-red-500/20 text-red-200" : finding.severity === "ALTA" ? "bg-orange-500/20 text-orange-200" : "bg-white/10 text-white/70"}`}>{finding.severity}</span><span className="text-[9px] font-black uppercase text-primary">{finding.status.replaceAll("_", " ")}</span>{finding.overdueDays > 0 ? <span className="text-[8px] font-black uppercase text-red-300">Vencido {finding.overdueDays} {finding.overdueDays === 1 ? "día" : "días"}</span> : null}{finding.escalationLevel ? <span className="px-2 py-0.5 text-[8px] font-black uppercase rounded bg-amber-500/15 text-amber-200">Escalado {finding.escalationLevel}</span> : null}</div><p className="mt-2 text-sm font-black uppercase text-white">{finding.category}</p><p className="mt-1 text-xs text-white/65 line-clamp-2">{finding.description}</p></div>
                   <div className="text-[10px] text-white/60 space-y-1"><p><span className="text-white/35">Operación:</span> {finding.supervision.operation_name || "—"}</p><p><span className="text-white/35">Puesto:</span> {finding.supervision.review_post || "—"}</p><p><span className="text-white/35">Oficial:</span> {finding.supervision.officer_name || "—"}</p><p><span className="text-white/35">Hallazgo de:</span> {finding.supervision.supervisor_name || "Sin dato"}</p><p><span className="text-white/35">Responsable:</span> {finding.responsible?.label || "Sin asignar"}</p><p><span className="text-white/35">Creado:</span> {formatDate(finding.created_at)}</p><p><span className="text-white/35">Vence:</span> {formatDate(finding.due_at)}</p></div>
-                  <Button type="button" size="sm" variant="outline" disabled={!finding.canManage} onClick={() => openUpdate(finding)} className="border-white/15 text-white hover:bg-white/10 font-black uppercase text-[9px]">{finding.canManage ? "Gestionar" : "Solo lectura"}</Button>
+                  <div className="flex items-center gap-2">
+                    <Button type="button" size="sm" variant="outline" disabled={!finding.canManage} onClick={() => openUpdate(finding)} className="border-white/15 text-white hover:bg-white/10 font-black uppercase text-[9px]">{finding.canManage ? "Gestionar" : "Solo lectura"}</Button>
+                    {canDeleteFindings ? (
+                      <Button type="button" size="icon" variant="ghost" title="Eliminar hallazgo" onClick={() => setDeleteId(finding.id)} className="h-8 w-8 text-white/35 hover:text-destructive">
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
               ))}
             </div>
@@ -204,6 +230,14 @@ export default function SupervisionFindingsPage() {
           <DialogFooter><Button type="button" variant="outline" onClick={() => setSelectedFinding(null)} className="border-white/15 text-white">Cancelar</Button><Button type="button" onClick={() => void saveUpdate()} disabled={isSaving} className="bg-primary text-black font-black uppercase">{isSaving ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : null}Guardar</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+      <ConfirmDeleteDialog
+        open={Boolean(deleteId)}
+        onOpenChange={(open) => !open && setDeleteId(null)}
+        title="¿Eliminar hallazgo?"
+        description="Se eliminará el hallazgo y su seguimiento asociado. Esta acción no se puede deshacer."
+        onConfirm={handleDelete}
+        isLoading={isDeleting}
+      />
     </div>
   )
 }

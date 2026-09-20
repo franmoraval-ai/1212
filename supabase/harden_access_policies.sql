@@ -257,7 +257,7 @@ begin
     execute 'drop policy if exists weapons_delete_manager on public.weapons';
     execute 'create policy weapons_select_manager on public.weapons for select to authenticated using (public.app_is_active_user() and public.app_is_role(2))';
     execute 'create policy weapons_insert_manager on public.weapons for insert to authenticated with check (public.app_is_active_user() and public.app_is_role(3))';
-    execute 'create policy weapons_update_manager on public.weapons for update to authenticated using (public.app_is_active_user() and public.app_is_role(3)) with check (public.app_is_active_user() and public.app_is_role(3))';
+    execute 'create policy weapons_update_manager on public.weapons for update to authenticated using (public.app_is_active_user() and public.app_is_role(2)) with check (public.app_is_active_user() and public.app_is_role(2))';
     execute 'create policy weapons_delete_manager on public.weapons for delete to authenticated using (public.app_is_active_user() and public.app_is_role(3))';
   end if;
 

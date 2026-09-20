@@ -4,8 +4,9 @@ function getConfig() {
   const token = String(process.env.WHATSAPP_CLOUD_API_TOKEN ?? "").trim()
   const phoneNumberId = String(process.env.WHATSAPP_CLOUD_API_PHONE_NUMBER_ID ?? "").trim()
   const templateName = String(process.env.WHATSAPP_CLOUD_API_TEMPLATE_NAME ?? "alerta_operativa").trim()
-  const templateLang = String(process.env.WHATSAPP_CLOUD_API_TEMPLATE_LANG ?? "es").trim()
-  return { token, phoneNumberId, templateName, templateLang }
+  const actionTemplateName = String(process.env.WHATSAPP_CLOUD_API_ACTION_TEMPLATE_NAME ?? "").trim()
+  const templateLang = String(process.env.WHATSAPP_CLOUD_API_TEMPLATE_LANG ?? "es_ES").trim()
+  return { token, phoneNumberId, templateName, actionTemplateName, templateLang }
 }
 
 export function isWhatsappCloudApiConfigured() {
@@ -13,12 +14,21 @@ export function isWhatsappCloudApiConfigured() {
   return Boolean(token && phoneNumberId)
 }
 
-type SendResult = { ok: true } | { ok: false; error: string }
+type SendResult = { ok: true; messageId: string | null; messageStatus: string | null } | { ok: false; error: string }
+
+export type WhatsappActionTarget = {
+  entityType: "internal_note" | "incident" | "supervision" | "supervision_finding"
+  entityId: string
+}
 
 // Sends a proactive alert via the official WhatsApp Business Cloud API using the approved
 // "alerta_operativa" template (required outside the 24h customer-service window: free text is not allowed).
-export async function sendWhatsappTemplateAlert(toPhone: string, message: string): Promise<SendResult> {
-  const { token, phoneNumberId, templateName, templateLang } = getConfig()
+export async function sendWhatsappTemplateAlert(
+  toPhone: string,
+  message: string,
+  actionTarget?: WhatsappActionTarget
+): Promise<SendResult> {
+  const { token, phoneNumberId, templateName, actionTemplateName, templateLang } = getConfig()
   if (!token || !phoneNumberId) {
     return { ok: false, error: "WhatsApp Cloud API no está configurado (falta token o phone number id)." }
   }
@@ -29,6 +39,10 @@ export async function sendWhatsappTemplateAlert(toPhone: string, message: string
   }
 
   try {
+    const useActionTemplate = Boolean(actionTarget?.entityId && actionTemplateName)
+    const actionPayloadSuffix = actionTarget
+      ? `${actionTarget.entityType}:${actionTarget.entityId}`
+      : ""
     const response = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${phoneNumberId}/messages`, {
       method: "POST",
       headers: {
@@ -40,13 +54,27 @@ export async function sendWhatsappTemplateAlert(toPhone: string, message: string
         to: digitsOnly,
         type: "template",
         template: {
-          name: templateName,
+          name: useActionTemplate ? actionTemplateName : templateName,
           language: { code: templateLang },
           components: [
             {
               type: "body",
               parameters: [{ type: "text", parameter_name: "mensaje", text: message.slice(0, 1000) }],
             },
+            ...(useActionTemplate ? [
+              {
+                type: "button",
+                sub_type: "quick_reply",
+                index: "0",
+                parameters: [{ type: "payload", payload: `ack:${actionPayloadSuffix}` }],
+              },
+              {
+                type: "button",
+                sub_type: "quick_reply",
+                index: "1",
+                parameters: [{ type: "payload", payload: `assume:${actionPayloadSuffix}` }],
+              },
+            ] : []),
           ],
         },
       }),
@@ -58,7 +86,15 @@ export async function sendWhatsappTemplateAlert(toPhone: string, message: string
       return { ok: false, error: errorMessage }
     }
 
-    return { ok: true }
+    const responseBody = await response.json().catch(() => ({})) as {
+      messages?: Array<{ id?: unknown; message_status?: unknown }>
+    }
+    const responseMessage = responseBody.messages?.[0]
+    return {
+      ok: true,
+      messageId: responseMessage?.id ? String(responseMessage.id) : null,
+      messageStatus: responseMessage?.message_status ? String(responseMessage.message_status) : null,
+    }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Error desconocido enviando WhatsApp." }
   }

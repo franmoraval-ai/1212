@@ -137,8 +137,10 @@ function formatLastCheck(value: string | null | undefined) {
 
 export default function WeaponsPage() {
   const { supabase } = useSupabase()
-  const { isUserLoading } = useUser()
+  const { user, isUserLoading } = useUser()
   const { toast } = useToast()
+  const canEditWeapons = Number(user?.roleLevel ?? 0) >= 2
+  const canAdminWeapons = Number(user?.roleLevel ?? 0) >= 3
   const excelInputRef = useRef<HTMLInputElement | null>(null)
   const [isOpen, setIsOpen] = useState(false)
   const [searchTerm, setSearchTerm] = useState("")
@@ -226,6 +228,7 @@ export default function WeaponsPage() {
   })
 
   const handleUpdateWeapon = async (id: string, data: { status?: string; assignedTo?: string; ammoCount?: number }) => {
+    if (!canEditWeapons) return
     try {
       const payloadData = {
         ...data,
@@ -248,6 +251,7 @@ export default function WeaponsPage() {
   }
 
   const handleRegisterCheck = async (id: string) => {
+    if (!canEditWeapons) return
     try {
       const result = await mutateWeapons("PATCH", { id, lastCheck: nowIso() })
       if (!result.ok) throw new Error(result.error)
@@ -554,27 +558,31 @@ export default function WeaponsPage() {
           <Button variant="outline" size="sm" onClick={handleExportExcel} className="border-white/20 text-white hover:bg-white/10 h-10 gap-2">
             <FileSpreadsheet className="w-4 h-4" /> EXCEL
           </Button>
-          <input
-            ref={excelInputRef}
-            type="file"
-            accept=".xlsx"
-            className="hidden"
-            onChange={handleImportExcel}
-          />
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => excelInputRef.current?.click()}
-            className="border-white/20 text-white hover:bg-white/10 h-10 gap-2"
-            disabled={isImporting}
-          >
-            {isImporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-            IMPORTAR
-          </Button>
+          {canAdminWeapons ? (
+            <>
+              <input
+                ref={excelInputRef}
+                type="file"
+                accept=".xlsx"
+                className="hidden"
+                onChange={handleImportExcel}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => excelInputRef.current?.click()}
+                className="border-white/20 text-white hover:bg-white/10 h-10 gap-2"
+                disabled={isImporting}
+              >
+                {isImporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                IMPORTAR
+              </Button>
+            </>
+          ) : null}
           <Button variant="outline" size="sm" onClick={handleExportPdf} className="border-white/20 text-white hover:bg-white/10 h-10 gap-2">
             <FileDown className="w-4 h-4" /> PDF
           </Button>
-          <Dialog open={isOpen} onOpenChange={setIsOpen}>
+          {canAdminWeapons ? <Dialog open={isOpen} onOpenChange={setIsOpen}>
             <DialogTrigger asChild>
               <Button className="bg-primary hover:bg-primary/90 text-black font-black uppercase text-xs h-10 px-6 gap-2 rounded shadow-lg">
                 <Plus className="w-5 h-5 stroke-[3px]" />
@@ -660,7 +668,7 @@ export default function WeaponsPage() {
               <Button onClick={handleAddWeapon} className="w-full bg-primary text-black font-black h-12 uppercase">CERTIFICAR INGRESO</Button>
             </DialogFooter>
           </DialogContent>
-        </Dialog>
+        </Dialog> : null}
         </div>
       </div>
 
@@ -733,7 +741,8 @@ export default function WeaponsPage() {
               <TableRow className="border-white/5">
                 <TableHead className="text-[10px] font-black uppercase text-muted-foreground px-6">ARMA / SERIE</TableHead>
                 <TableHead className="text-[10px] font-black uppercase text-muted-foreground">TIPO</TableHead>
-                <TableHead className="text-[10px] font-black uppercase text-muted-foreground">RESPONSABLE</TableHead>
+                <TableHead className="text-[10px] font-black uppercase text-muted-foreground">PUESTO / RESPONSABLE</TableHead>
+                <TableHead className="text-[10px] font-black uppercase text-muted-foreground">MUNICIONES</TableHead>
                 <TableHead className="text-[10px] font-black uppercase text-muted-foreground">ESTADO</TableHead>
                 <TableHead className="text-[10px] font-black uppercase text-muted-foreground hidden md:table-cell">ÚLT. REVISIÓN</TableHead>
                 <TableHead className="text-right px-6"></TableHead>
@@ -742,7 +751,7 @@ export default function WeaponsPage() {
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-64 text-center">
+                  <TableCell colSpan={7} className="h-64 text-center">
                     <Loader2 className="w-8 h-8 animate-spin mx-auto text-primary" />
                   </TableCell>
                 </TableRow>
@@ -761,6 +770,7 @@ export default function WeaponsPage() {
                         className="h-8 w-[120px] md:w-[140px] bg-white/5 border-white/10 text-[10px] font-bold"
                         defaultValue={String(weapon.assignedTo || "")}
                         placeholder="Asignado a"
+                        disabled={!canEditWeapons}
                         onBlur={(e) => {
                           const v = e.target.value.trim()
                           if (v !== (weapon.assignedTo || "")) handleUpdateWeapon(weapon.id, { assignedTo: v || "" })
@@ -774,6 +784,7 @@ export default function WeaponsPage() {
                           className="h-8 w-[80px] bg-white/5 border-white/10 text-[10px] font-bold"
                           defaultValue={Number(weapon.ammoCount ?? 0)}
                           placeholder="Municiones"
+                          disabled={!canEditWeapons}
                           onBlur={(e) => {
                             const v = normalizeAmmoValue(e.target.value)
                             if (v !== normalizeAmmoValue(weapon.ammoCount)) handleUpdateWeapon(weapon.id, { ammoCount: v })
@@ -781,7 +792,7 @@ export default function WeaponsPage() {
                         />
                       </TableCell>
                     <TableCell>
-                      <Select value={String(weapon.status)} onValueChange={(v) => handleUpdateWeapon(weapon.id, { status: v })}>
+                      <Select value={String(weapon.status)} onValueChange={(v) => handleUpdateWeapon(weapon.id, { status: v })} disabled={!canEditWeapons}>
                         <SelectTrigger className="h-8 w-[120px] border-white/10 bg-white/5 text-[8px] font-black">
                           <SelectValue />
                         </SelectTrigger>
@@ -796,21 +807,23 @@ export default function WeaponsPage() {
                     <TableCell className="px-4 hidden md:table-cell">
                       <div className="flex items-center gap-1">
                         <span className="text-[9px] font-mono text-white/60">{formatLastCheck(weapon.lastCheck)}</span>
-                        <Button variant="ghost" size="sm" className="h-6 text-[8px] text-primary hover:text-primary" onClick={() => handleRegisterCheck(weapon.id)} title="Registrar revisión">
+                        <Button variant="ghost" size="sm" className="h-6 text-[8px] text-primary hover:text-primary" onClick={() => handleRegisterCheck(weapon.id)} title="Registrar revisión" disabled={!canEditWeapons}>
                           <ShieldCheck className="w-3 h-3" />
                         </Button>
                       </div>
                     </TableCell>
                     <TableCell className="text-right px-6">
-                      <Button variant="ghost" size="icon" className="h-8 w-8 text-white/20 hover:text-destructive" onClick={() => setDeleteId(weapon.id)}>
-                        <Trash2 className="w-4 h-4" />
-                      </Button>
+                      {canAdminWeapons ? (
+                        <Button variant="ghost" size="icon" className="h-8 w-8 text-white/20 hover:text-destructive" onClick={() => setDeleteId(weapon.id)}>
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      ) : null}
                     </TableCell>
                   </TableRow>
                 ))
               ) : (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-64 text-center text-muted-foreground/30 font-black uppercase tracking-widest text-[10px]">
+                  <TableCell colSpan={7} className="h-64 text-center text-muted-foreground/30 font-black uppercase tracking-widest text-[10px]">
                     {weapons?.length ? "Ningún arma coincide con el filtro." : "SIN REGISTROS EN INVENTARIO"}
                   </TableCell>
                 </TableRow>

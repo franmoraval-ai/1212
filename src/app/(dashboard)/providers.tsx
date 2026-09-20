@@ -8,8 +8,9 @@ import { QuickActionsFab } from "@/components/layout/quick-actions-fab"
 import { StationShiftBadge, StationShiftProvider } from "@/components/layout/station-shift-provider"
 import { AiAssistant } from "@/components/ui/ai-assistant"
 import { DashboardAuthWrapper } from "@/components/layout/dashboard-auth-wrapper"
+import { WhatsappActionsPanel } from "@/components/whatsapp/whatsapp-actions-panel"
 import { useUser } from "@/supabase"
-import { Star } from "lucide-react"
+import Image from "next/image"
 import { ReactNode } from "react"
 
 export function DashboardProviders({ children }: { children: ReactNode }) {
@@ -28,11 +29,15 @@ export function DashboardProviders({ children }: { children: ReactNode }) {
                   <Breadcrumbs />
                 </div>
                 <div className="flex items-center gap-2 md:gap-3 shrink-0">
-                  <div className="bg-primary p-1 md:p-1.5 rounded">
-                    <Star className="w-3 h-3 md:w-4 md:h-4 text-black fill-black" />
-                  </div>
+                  <Image
+                    src="/brand-logo.png"
+                    alt="Los Halcones del Oriente"
+                    width={32}
+                    height={32}
+                    className="size-7 md:size-8 rounded border border-amber-300/40 object-cover"
+                  />
                   <div className="flex flex-col">
-                    <span className="font-black text-xs uppercase tracking-tighter text-white italic truncate max-w-[120px] sm:max-w-none">HO SEGURIDAD</span>
+                    <span className="font-black text-xs uppercase text-white italic truncate max-w-[120px] sm:max-w-none">LOS HALCONES</span>
                     <div className="flex items-center">
                       <span className="badge-nivel-4 text-[8px]">NIVEL {user?.roleLevel ?? 1}</span>
                     </div>
@@ -46,6 +51,7 @@ export function DashboardProviders({ children }: { children: ReactNode }) {
             </header>
             <div className="relative flex-1 overflow-y-auto overflow-x-hidden bg-[#030303]">
               {children}
+              <WhatsappActionsPanel />
             </div>
             <QuickActionsFab />
             <AiAssistant />

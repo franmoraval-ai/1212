@@ -17,6 +17,7 @@ import {
   DatabaseZap,
   BookText
 } from "lucide-react"
+import Image from "next/image"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { useSupabase, useUser } from "@/supabase"
@@ -47,7 +48,7 @@ const navItems = [
   { icon: BookText, label: "Libro de Turno", href: "/shift-book", minLevel: 1, enabled: true },
   { icon: Zap, label: "Control Rapido de Armas", href: "/weapon-control", minLevel: 2, allowedLevels: [2], enabled: moduleFlags.weaponControl },
   { icon: Building2, label: "Puestos", href: "/operations", minLevel: 3, enabled: moduleFlags.operations, requiredPermission: "operation_catalog_manage" as CustomPermission },
-  { icon: Zap, label: "Armas y Equipo", href: "/weapons", minLevel: 3, enabled: moduleFlags.weapons },
+  { icon: Zap, label: "Armas y Equipo", href: "/weapons", minLevel: 2, enabled: moduleFlags.weapons },
   { icon: Briefcase, label: "Auditoria de Cuenta", href: "/auditoria-gerencial", minLevel: 3, enabled: moduleFlags.managementAudit },
   { icon: Users, label: "Equipo de Guardas", href: "/personnel", minLevel: 4, enabled: moduleFlags.personnel, requiredPermission: "personnel_view" as CustomPermission },
   { icon: DatabaseZap, label: "Centro de Datos", href: "/data-center", minLevel: 4, enabled: moduleFlags.dataCenter, requiredPermission: "data_ops_manage" as CustomPermission },
@@ -88,12 +89,16 @@ export function AppSidebar() {
     <Sidebar variant="sidebar" collapsible="icon" className="border-r border-white/5 bg-[#0a0a0a]">
       <SidebarHeader className="py-8 px-6">
         <div className="flex items-center gap-4">
-          <div className="bg-primary p-2 rounded shrink-0">
-            <Shield className="w-6 h-6 text-black" />
-          </div>
+          <Image
+            src="/brand-logo.png"
+            alt="Los Halcones del Oriente"
+            width={44}
+            height={44}
+            className="size-11 shrink-0 rounded border border-amber-300/40 object-cover shadow-lg"
+          />
           <div className="flex flex-col group-data-[collapsible=icon]:hidden overflow-hidden">
             <span className="font-bold text-base tracking-tight text-white uppercase truncate">
-              HO SEGURIDAD
+              LOS HALCONES
             </span>
             <div className="flex items-center gap-1 mt-0.5">
               <span className="text-[8px] font-bold text-blue-400 uppercase tracking-widest">

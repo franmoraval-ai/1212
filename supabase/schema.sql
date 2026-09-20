@@ -693,8 +693,8 @@ for insert to authenticated
 with check (public.app_is_active_user() and public.app_is_role(3));
 create policy weapons_update_manager on public.weapons
 for update to authenticated
-using (public.app_is_active_user() and public.app_is_role(3))
-with check (public.app_is_active_user() and public.app_is_role(3));
+using (public.app_is_active_user() and public.app_is_role(2))
+with check (public.app_is_active_user() and public.app_is_role(2));
 create policy weapons_delete_manager on public.weapons
 for delete to authenticated
 using (public.app_is_active_user() and public.app_is_role(3));

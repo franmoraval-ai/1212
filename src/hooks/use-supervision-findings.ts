@@ -113,5 +113,15 @@ export function useSupervisionFindings() {
     await reload(false)
   }, [reload, supabase])
 
-  return { findings, assignees, isLoading, error, reload, updateFinding }
+  const deleteFinding = useCallback(async (findingId: string) => {
+    const response = await fetchInternalApi(supabase, "/api/supervision-findings", {
+      method: "DELETE",
+      body: JSON.stringify({ finding_id: findingId }),
+    })
+    const body = await response.json().catch(() => ({})) as { error?: string }
+    if (!response.ok) throw new Error(body.error ?? "No se pudo eliminar el hallazgo.")
+    await reload(false)
+  }, [reload, supabase])
+
+  return { findings, assignees, isLoading, error, reload, updateFinding, deleteFinding }
 }

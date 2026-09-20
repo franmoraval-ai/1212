@@ -1,11 +1,12 @@
 "use client"
 
 import { useState, useEffect } from "react"
+import Image from "next/image"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Eye, EyeOff, Star, Shield } from "lucide-react"
+import { Eye, EyeOff, Shield } from "lucide-react"
 import { useSupabase } from "@/supabase"
 import { useToast } from "@/hooks/use-toast"
 import { mapPasswordProviderError, validateStrongPassword } from "@/lib/password-policy"
@@ -232,16 +233,21 @@ export default function LoginPage() {
       
       <div className="w-full max-w-md z-10 space-y-12">
         <div className="flex flex-col items-center space-y-6">
-          <div className="bg-[#F59E0B] p-5 rounded shadow-[0_0_40px_rgba(245,158,11,0.3)]">
-            <Star className="w-12 h-12 text-black fill-black" />
-          </div>
+          <Image
+            src="/brand-logo.png"
+            alt="Los Halcones del Oriente"
+            width={176}
+            height={176}
+            priority
+            className="size-36 sm:size-44 rounded border border-amber-300/50 object-cover shadow-[0_0_44px_rgba(245,158,11,0.22)]"
+          />
           <div className="text-center space-y-1">
-            <h1 className="text-4xl font-black text-white italic tracking-tighter uppercase">
-              HO SEGURIDAD
+            <h1 className="text-3xl sm:text-4xl font-black text-white italic uppercase">
+              LOS HALCONES DEL ORIENTE
             </h1>
             <div className="flex items-center justify-center gap-2">
               <span className="badge-nivel-4">NIVEL 4</span>
-              <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-[0.4em]">MANDO CENTRAL</span>
+              <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-[0.2em]">HO SEGURIDAD · MANDO CENTRAL</span>
             </div>
           </div>
         </div>

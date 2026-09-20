@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { NextResponse } from "next/server"
 import { loadManagedTeamScope } from "@/lib/manager-hierarchy"
 import { canManageIncident, canViewIncident, type IncidentAccessRow } from "@/lib/incident-access"
@@ -170,6 +171,7 @@ function buildIncidentInsertRow(body: IncidentMutationBody, actor: { uid: string
   const lugar = normalizeText(body.lugar) || location || null
 
   return {
+    id: normalizeText(body.id) || randomUUID(),
     title: normalizeText(body.title) || null,
     description: normalizeText(body.description),
     incident_type: normalizeText(body.incidentType),
@@ -409,7 +411,7 @@ export async function POST(request: Request) {
     await notifyStationManagers(admin, {
       postName: String(row.location ?? row.lugar ?? ""),
       message: `Nuevo incidente en ${row.location ?? row.lugar}: ${row.incident_type}. ${String(row.description ?? "").slice(0, 200)}`,
-      context: "incident:new",
+      context: `incident:new:${row.id}`,
     })
 
     return NextResponse.json({ ok: true })
@@ -515,26 +517,29 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: "Sin permiso para eliminar este incidente." }, { status: 403 })
     }
 
-    if (normalizeIncidentStatus(current.row.status, "Abierto") === "Cerrado") {
+    const isL4 = Number(actor.roleLevel ?? 0) >= 4
+    if (!isL4 && normalizeIncidentStatus(current.row.status, "Abierto") === "Cerrado") {
       return NextResponse.json({
         error: "No se puede eliminar un incidente cerrado porque conserva evidencia y seguimiento.",
       }, { status: 400 })
     }
 
-    const { data: followUps, error: followUpsError } = await admin
-      .from("incident_follow_ups")
-      .select("id")
-      .eq("incident_id", id)
-      .limit(1)
-    if (followUpsError) {
-      return NextResponse.json({
-        error: "No se puede verificar el seguimiento; aplique supabase/create_incident_follow_ups.sql.",
-      }, { status: 503 })
-    }
-    if (Array.isArray(followUps) && followUps.length > 0) {
-      return NextResponse.json({
-        error: "No se puede eliminar un incidente con seguimientos registrados.",
-      }, { status: 400 })
+    if (!isL4) {
+      const { data: followUps, error: followUpsError } = await admin
+        .from("incident_follow_ups")
+        .select("id")
+        .eq("incident_id", id)
+        .limit(1)
+      if (followUpsError) {
+        return NextResponse.json({
+          error: "No se puede verificar el seguimiento; aplique supabase/create_incident_follow_ups.sql.",
+        }, { status: 503 })
+      }
+      if (Array.isArray(followUps) && followUps.length > 0) {
+        return NextResponse.json({
+          error: "No se puede eliminar un incidente con seguimientos registrados.",
+        }, { status: 400 })
+      }
     }
 
     const { error: deleteError } = await admin.from("incidents").delete().eq("id", id)

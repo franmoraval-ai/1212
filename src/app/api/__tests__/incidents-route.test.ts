@@ -583,4 +583,42 @@ describe("/api/incidents", () => {
     })
     expect(admin.deletes).toHaveLength(0)
   })
+
+  it("allows L4 to delete a closed incident with follow-up history", async () => {
+    const admin = createAdminStub({
+      hasFollowUps: true,
+      incidentByIdData: {
+        id: "inc-1",
+        location: "Casa Pavas",
+        lugar: null,
+        status: "Cerrado",
+        reported_by_user_id: "other-user",
+        reported_by_email: "other@demo.test",
+      },
+    })
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: admin.client,
+      actor: {
+        uid: "auth-l4",
+        userId: "local-l4",
+        email: "director@demo.test",
+        firstName: "Director",
+        status: "Activo",
+        assigned: "",
+        roleLevel: 4,
+        customPermissions: [],
+      },
+      error: null,
+      status: 200,
+    })
+
+    const response = await DELETE(new Request("http://localhost/api/incidents", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "inc-1" }),
+    }))
+
+    expect(response.status).toBe(200)
+    expect(admin.deletes).toContainEqual({ table: "incidents", column: "id", value: "inc-1" })
+  })
 })

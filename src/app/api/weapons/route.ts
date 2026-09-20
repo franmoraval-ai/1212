@@ -174,8 +174,8 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: error ?? "No autenticado." }, { status })
   }
 
-  if (!isManager(actor)) {
-    return NextResponse.json({ error: "Solo L3-L4 puede administrar armamento." }, { status: 403 })
+  if (Number(actor.roleLevel ?? 0) < 2) {
+    return NextResponse.json({ error: "Solo L2-L4 puede modificar armamento." }, { status: 403 })
   }
 
   try {

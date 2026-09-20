@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useStationShift } from "@/components/layout/station-shift-provider"
 import { useInternalNotesData } from "@/hooks/use-internal-notes-data"
+import { useOperationCatalogData } from "@/hooks/use-operation-catalog-data"
 import { useSupabase, useUser } from "@/supabase"
 import { useToast } from "@/hooks/use-toast"
 import { nowIso } from "@/lib/supabase-db"
@@ -48,12 +49,14 @@ function isNoteOverdue(createdAtValue: unknown, statusValue: unknown) {
 export default function InternalNotesPage() {
   const { supabase, user } = useSupabase()
   const { user: appUser } = useUser()
-  const { enabled: stationModeEnabled, stationLabel, stationPostName, activeOfficerName, openShiftDialog } = useStationShift()
+  const { enabled: stationModeEnabled, stationLabel, stationOperationName, stationPostName, activeOfficerName, openShiftDialog } = useStationShift()
   const { toast } = useToast()
   const isL1 = (appUser?.roleLevel ?? 1) === 1
+  const isL4 = (appUser?.roleLevel ?? 1) >= 4
   const canResolve = (appUser?.roleLevel ?? 1) >= 2
   const actingOfficerName = (stationModeEnabled ? String(activeOfficerName).trim() : "") || String(appUser?.firstName ?? appUser?.email ?? "").trim() || "OPERADOR"
 
+  const [operationName, setOperationName] = useState("")
   const [postName, setPostName] = useState("")
   const [category, setCategory] = useState<NoteCategory>("suministros")
   const [priority, setPriority] = useState<NotePriority>("media")
@@ -61,7 +64,20 @@ export default function InternalNotesPage() {
   const [isSaving, setIsSaving] = useState(false)
   const [assignmentBusyNoteId, setAssignmentBusyNoteId] = useState("")
   const effectivePostName = stationModeEnabled ? stationPostName : postName
+  const effectiveOperationName = stationModeEnabled ? stationOperationName : operationName
   const { notes: sortedNotes, openCount, overdueCount, assignees, reload } = useInternalNotesData()
+  const { operations: operationCatalog, isLoading: isCatalogLoading } = useOperationCatalogData()
+  const operationNames = Array.from(new Set(
+    operationCatalog
+      .filter((record) => record.isActive !== false && String(record.operationName ?? "").trim())
+      .map((record) => String(record.operationName).trim())
+  )).sort((left, right) => left.localeCompare(right, "es", { sensitivity: "base" }))
+  const postNames = Array.from(new Set(
+    operationCatalog
+      .filter((record) => record.isActive !== false && String(record.operationName ?? "").trim() === operationName)
+      .map((record) => String(record.clientName ?? "").trim())
+      .filter(Boolean)
+  )).sort((left, right) => left.localeCompare(right, "es", { sensitivity: "base" }))
 
   const mutateInternalNote = async (method: "POST" | "PATCH" | "DELETE", body: Record<string, unknown>) => {
     const response = await fetchInternalApi(supabase, "/api/internal-notes", {
@@ -86,6 +102,7 @@ export default function InternalNotesPage() {
   }
 
   const resetForm = () => {
+    setOperationName("")
     setPostName("")
     setCategory("suministros")
     setPriority("media")
@@ -99,13 +116,14 @@ export default function InternalNotesPage() {
       return
     }
 
-    if (!effectivePostName.trim() || !detail.trim()) {
-      toast({ title: "Datos incompletos", description: "Puesto y detalle son obligatorios.", variant: "destructive" })
+    if (!effectiveOperationName.trim() || !effectivePostName.trim() || !detail.trim()) {
+      toast({ title: "Datos incompletos", description: "Operación, puesto y detalle son obligatorios.", variant: "destructive" })
       return
     }
 
     setIsSaving(true)
     const result = await mutateInternalNote("POST", {
+      operationName: effectiveOperationName.trim(),
       postName: effectivePostName.trim(),
       category,
       priority,
@@ -203,12 +221,12 @@ export default function InternalNotesPage() {
       toast({ title: "Sin permiso", description: "Solo L2-L4 pueden eliminar anotaciones.", variant: "destructive" })
       return
     }
-    if (status !== "resuelta") {
+    if (!isL4 && status !== "resuelta") {
       toast({ title: "Acción no permitida", description: "Solo se puede eliminar cuando esté resuelta.", variant: "destructive" })
       return
     }
 
-    const confirmed = window.confirm("¿Eliminar esta anotación resuelta? Esta acción no se puede deshacer.")
+    const confirmed = window.confirm("¿Eliminar esta novedad? Esta acción no se puede deshacer.")
     if (!confirmed) return
 
     const result = await mutateInternalNote("DELETE", { id: noteId })
@@ -219,8 +237,8 @@ export default function InternalNotesPage() {
     }
 
     toast({
-      title: "Anotación eliminada",
-      description: "Se eliminó la anotación resuelta.",
+      title: "Novedad eliminada",
+      description: "La novedad se eliminó correctamente.",
     })
     void reload(false)
   }
@@ -276,18 +294,50 @@ export default function InternalNotesPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label className="text-white/80 text-xs">Puesto</Label>
-              <Input
-                value={effectivePostName}
-                onChange={(event) => {
-                  if (!stationModeEnabled) setPostName(event.target.value)
-                }}
-                disabled={stationModeEnabled}
-                placeholder="Ej: Puesto Norte"
-                className="bg-black/30 border-white/15 text-white"
-              />
-            </div>
+            {stationModeEnabled ? (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-white/80 text-xs">Operación</Label>
+                  <Input value={effectiveOperationName} disabled className="bg-black/30 border-white/15 text-white" />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-white/80 text-xs">Puesto</Label>
+                  <Input value={effectivePostName} disabled className="bg-black/30 border-white/15 text-white" />
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-white/80 text-xs">Operación</Label>
+                  <Select
+                    value={operationName}
+                    onValueChange={(value) => {
+                      setOperationName(value)
+                      setPostName("")
+                    }}
+                    disabled={isCatalogLoading || operationNames.length === 0}
+                  >
+                    <SelectTrigger className="bg-black/30 border-white/15 text-white">
+                      <SelectValue placeholder={isCatalogLoading ? "Cargando..." : "Selecciona operación"} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {operationNames.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-white/80 text-xs">Puesto</Label>
+                  <Select value={postName} onValueChange={setPostName} disabled={!operationName || postNames.length === 0}>
+                    <SelectTrigger className="bg-black/30 border-white/15 text-white">
+                      <SelectValue placeholder={operationName ? "Selecciona puesto" : "Primero operación"} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {postNames.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-white/80 text-xs">Categoría</Label>
@@ -426,7 +476,7 @@ export default function InternalNotesPage() {
                           <SelectItem value="resuelta">Resuelta</SelectItem>
                         </SelectContent>
                       </Select>
-                      {canResolve && status === "resuelta" ? (
+                      {canResolve && (isL4 || status === "resuelta") ? (
                         <Button
                           variant="destructive"
                           size="sm"

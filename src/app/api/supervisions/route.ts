@@ -553,7 +553,7 @@ export async function POST(request: Request) {
         operationName: String(row.operation_name ?? ""),
         postName: String(row.review_post ?? ""),
         message: `${count} hallazgo${count === 1 ? "" : "s"} nuevo${count === 1 ? "" : "s"} (max. severidad ${highestSeverity}) en ${row.review_post}. Revisa la app para asignar responsable.`,
-        context: "supervision-finding:new",
+        context: `supervision:new:${supervisionId}`,
       })
     }
 

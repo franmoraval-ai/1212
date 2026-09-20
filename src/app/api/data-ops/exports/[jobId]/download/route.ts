@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { buildExportPayload, fetchDataOpsRows, isDataOpsEntity, normalizeDataOpsFilters, type DataExportFormat, type DataOpsSource } from "@/lib/data-ops"
+import { buildExportPayload, enrichDataOpsRowsForExport, fetchDataOpsRows, isDataOpsEntity, normalizeDataOpsFilters, type DataExportFormat, type DataOpsSource } from "@/lib/data-ops"
 import { getAuthenticatedActor, hasCustomPermission, isDirector } from "@/lib/server-auth"
 
 function canManageDataOps(actor: Awaited<ReturnType<typeof getAuthenticatedActor>>["actor"]) {
@@ -49,7 +49,8 @@ export async function GET(request: Request, context: { params: Promise<{ jobId: 
     const format = job.export_format === "pdf" ? "pdf" : job.export_format === "json" ? "json" : job.export_format === "xlsx" ? "xlsx" : "csv"
     const filters = normalizeDataOpsFilters(job.filters)
     const rows = await fetchDataOpsRows(admin, entityType, source as DataOpsSource, filters)
-    const payload = await buildExportPayload(entityType, source as DataOpsSource, format as DataExportFormat, rows)
+    const exportRows = await enrichDataOpsRowsForExport(admin, entityType, rows)
+    const payload = await buildExportPayload(entityType, source as DataOpsSource, format as DataExportFormat, exportRows)
 
     return new NextResponse(payload.content, {
       status: 200,

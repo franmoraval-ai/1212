@@ -1,5 +1,5 @@
-const CACHE_NAME = "ho-seguridad-v8-mobile";
-const APP_SHELL = ["/", "/login", "/overview", "/manifest.webmanifest"];
+const CACHE_NAME = "ho-seguridad-v10-standalone";
+const APP_SHELL = ["/", "/login", "/overview", "/manifest.webmanifest", "/brand-logo.png", "/icons/icon-192.png", "/icons/icon-512.png"];
 const DASHBOARD_ROUTES = ["/rounds", "/supervision", "/station", "/incidents/report", "/shift-book", "/map"];
 
 self.addEventListener("install", (event) => {

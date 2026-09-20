@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const { getAuthenticatedActorMock, stationMatchesAssignedMock, canAlertOfficerMock, sendPushToUserIdsMock } = vi.hoisted(() => ({
+const { getAuthenticatedActorMock, stationMatchesAssignedMock, canAlertOfficerMock, sendPushToUserIdsMock, notifyStationManagersMock } = vi.hoisted(() => ({
   getAuthenticatedActorMock: vi.fn(),
   stationMatchesAssignedMock: vi.fn(() => false),
   canAlertOfficerMock: vi.fn(() => true),
   sendPushToUserIdsMock: vi.fn(),
+  notifyStationManagersMock: vi.fn(),
 }))
 
 vi.mock("@/lib/server-auth", () => ({
@@ -24,9 +25,13 @@ vi.mock("@/lib/push-server", () => ({
   sendPushToUserIds: (...args: unknown[]) => sendPushToUserIdsMock(...args),
 }))
 
+vi.mock("@/lib/whatsapp-station-notify", () => ({
+  notifyStationManagers: (...args: unknown[]) => notifyStationManagersMock(...args),
+}))
+
 import { DELETE, PATCH, POST } from "@/app/api/internal-notes/route"
 
-function createAdminStub() {
+function createAdminStub(noteStatus = "resuelta") {
   const inserts: unknown[] = []
   const updates: unknown[] = []
   const deletes: unknown[] = []
@@ -66,7 +71,7 @@ function createAdminStub() {
                         post_name: "Casa Pavas",
                         reported_by_user_id: "other-user",
                         reported_by_email: "other@demo.test",
-                        status: "resuelta",
+                        status: noteStatus,
                       },
                       error: null,
                     })
@@ -101,6 +106,7 @@ describe("/api/internal-notes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     sendPushToUserIdsMock.mockResolvedValue({ sent: 1, targeted: 1, removed: 0 })
+    notifyStationManagersMock.mockResolvedValue({ notified: 1 })
   })
 
   it("stamps actor identity on insert", async () => {
@@ -125,7 +131,8 @@ describe("/api/internal-notes", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        postName: "Casa Pavas",
+        operationName: "BCR",
+        postName: "PROPIEDAD SABANA",
         category: "suministros",
         priority: "alta",
         detail: "Faltan linternas",
@@ -142,10 +149,15 @@ describe("/api/internal-notes", () => {
           reported_by_user_id: "auth-l1",
           reported_by_email: "oficial@demo.test",
           reported_by_name: "Oficial",
-          post_name: "Casa Pavas",
+          post_name: "PROPIEDAD SABANA",
         }),
       }),
     ])
+    expect(notifyStationManagersMock).toHaveBeenCalledWith(admin.client, expect.objectContaining({
+      operationName: "BCR",
+      postName: "PROPIEDAD SABANA",
+      context: expect.stringMatching(/^internal-note:new:[0-9a-f-]{36}$/),
+    }))
   })
 
   it("allows scoped L2 updates when assigned post matches", async () => {
@@ -285,5 +297,33 @@ describe("/api/internal-notes", () => {
     expect(response.status).toBe(403)
     expect(body).toMatchObject({ error: "Sin permiso para eliminar esta novedad interna." })
     expect(admin.deletes).toEqual([])
+  })
+
+  it("allows L4 to delete an open internal note", async () => {
+    const admin = createAdminStub("abierta")
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: admin.client,
+      actor: {
+        uid: "auth-l4",
+        userId: "local-l4",
+        email: "director@demo.test",
+        firstName: "Director",
+        status: "Activo",
+        assigned: "",
+        roleLevel: 4,
+        customPermissions: [],
+      },
+      error: null,
+      status: 200,
+    })
+
+    const response = await DELETE(new Request("http://localhost/api/internal-notes", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "note-1" }),
+    }))
+
+    expect(response.status).toBe(200)
+    expect(admin.deletes).toContainEqual({ table: "internal_notes", column: "id", value: "note-1" })
   })
 })

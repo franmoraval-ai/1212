@@ -89,6 +89,7 @@ export default function IncidentsPage() {
   const { supabase, user } = useSupabase()
   const { user: appUser, isUserLoading } = useUser()
   const canManageIncidents = Number(appUser?.roleLevel ?? 1) >= 2
+  const isL4 = Number(appUser?.roleLevel ?? 1) >= 4
   const { incidents, assignees, isLoading: loading, reload } = useIncidentsData()
 
   const mutateIncident = async (method: "POST" | "PATCH" | "DELETE", body: Record<string, unknown>) => {
@@ -653,7 +654,7 @@ export default function IncidentsPage() {
                           variant="ghost" 
                           size="icon" 
                           className="h-8 w-8 text-destructive/50 hover:text-destructive"
-                          disabled={!canManageIncidents || incident.status === "Cerrado"}
+                          disabled={!canManageIncidents || (!isL4 && incident.status === "Cerrado")}
                           onClick={() => setDeleteId(incident.id)}
                         >
                           <Trash2 className="w-4 h-4" />

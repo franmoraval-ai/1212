@@ -20,32 +20,57 @@ import { DELETE, PATCH } from "@/app/api/personnel/users/route"
 function createAdminStub(userRoleLevel = 1) {
   const updates: unknown[] = []
   const deletes: unknown[] = []
-  const userRows = new Map<string, { id: string; role_level: number; status: string; manager_user_id: string | null }>([
-    ["user-1", { id: "user-1", role_level: userRoleLevel, status: "Activo", manager_user_id: null }],
-    ["manager-1", { id: "manager-1", role_level: 3, status: "Activo", manager_user_id: null }],
+  const authUpdates: unknown[] = []
+  const userRows = new Map<string, { id: string; role_level: number; status: string; manager_user_id: string | null; email: string }>([
+    ["user-1", { id: "user-1", role_level: userRoleLevel, status: "Activo", manager_user_id: null, email: "old@hoseguridad.com" }],
+    ["manager-1", { id: "manager-1", role_level: 3, status: "Activo", manager_user_id: null, email: "manager@hoseguridad.com" }],
   ])
 
   return {
     updates,
     deletes,
+    authUpdates,
     client: {
+      auth: {
+        admin: {
+          getUserById(id: string) {
+            return Promise.resolve({ data: { user: id === "user-1" ? { id, email: "old@hoseguridad.com" } : null }, error: id === "user-1" ? null : { message: "User not found" } })
+          },
+          listUsers() {
+            return Promise.resolve({ data: { users: [] }, error: null })
+          },
+          updateUserById(id: string, values: unknown) {
+            authUpdates.push({ id, values })
+            return Promise.resolve({ data: { user: { id } }, error: null })
+          },
+        },
+      },
       from(table: string) {
         return {
           select() {
             const filters = new Map<string, string>()
-            return {
+            const query = {
               eq(column: string, value: string) {
                 filters.set(column, value)
-                return {
-                  maybeSingle() {
-                    return Promise.resolve({
-                      data: userRows.get(filters.get("id") ?? "") ?? null,
-                      error: null,
-                    })
-                  },
-                }
+                return query
+              },
+              ilike(column: string, value: string) {
+                filters.set(column, value)
+                return query
+              },
+              limit() {
+                return query
+              },
+              maybeSingle() {
+                const id = filters.get("id")
+                const email = filters.get("email")?.toLowerCase()
+                const data = id
+                  ? userRows.get(id) ?? null
+                  : Array.from(userRows.values()).find((row) => row.email.toLowerCase() === email) ?? null
+                return Promise.resolve({ data, error: null })
               },
             }
+            return query
           },
           update(values: unknown) {
             return {
@@ -217,5 +242,47 @@ describe("/api/personnel/users", () => {
     expect(response.status).toBe(400)
     expect(body).toEqual({ error: "Los L2 deben configurar su L3 por cuenta." })
     expect(admin.updates).toEqual([])
+  })
+
+  it("updates a legacy profile email using the Auth account matched by current email", async () => {
+    const admin = createAdminStub()
+    admin.client.auth.admin.getUserById = vi.fn().mockResolvedValue({ data: { user: null }, error: { message: "User not found" } })
+    admin.client.auth.admin.listUsers = vi.fn().mockResolvedValue({
+      data: { users: [{ id: "auth-user-1", email: "old@hoseguridad.com" }] },
+      error: null,
+    })
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: admin.client,
+      actor: {
+        uid: "auth-l4",
+        userId: "local-l4",
+        email: "director@demo.test",
+        firstName: "Directora",
+        status: "Activo",
+        assigned: null,
+        roleLevel: 4,
+        customPermissions: [],
+      },
+      error: null,
+      status: 200,
+    })
+
+    const response = await PATCH(new Request("http://localhost/api/personnel/users", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "user-1", email: "new@hoseguridad.com" }),
+    }))
+
+    expect(response.status).toBe(200)
+    expect(admin.authUpdates).toContainEqual({
+      id: "auth-user-1",
+      values: { email: "new@hoseguridad.com", email_confirm: true },
+    })
+    expect(admin.updates).toContainEqual(expect.objectContaining({
+      table: "users",
+      values: expect.objectContaining({ email: "new@hoseguridad.com" }),
+      column: "id",
+      value: "user-1",
+    }))
   })
 })

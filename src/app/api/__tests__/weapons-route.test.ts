@@ -10,14 +10,16 @@ vi.mock("@/lib/server-auth", () => ({
   isManager: isManagerMock,
 }))
 
-import { POST } from "@/app/api/weapons/route"
+import { PATCH, POST } from "@/app/api/weapons/route"
 
 function createAdminStub() {
   const inserts: unknown[] = []
+  const updates: unknown[] = []
   let insertCallCount = 0
 
   return {
     inserts,
+    updates,
     client: {
       from(table: string) {
         return {
@@ -28,6 +30,14 @@ function createAdminStub() {
               return Promise.resolve({ error: { message: 'column "ammo_count" does not exist' } })
             }
             return Promise.resolve({ error: null })
+          },
+          update(values: unknown) {
+            return {
+              eq(column: string, value: string) {
+                updates.push({ table, values, column, value })
+                return Promise.resolve({ error: null })
+              },
+            }
           },
         }
       },
@@ -83,5 +93,66 @@ describe("/api/weapons", () => {
       table: "weapons",
       values: [expect.not.objectContaining({ ammo_count: expect.anything() })],
     }))
+  })
+
+  it("allows L2 to update operational weapon fields", async () => {
+    const admin = createAdminStub()
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: admin.client,
+      actor: {
+        uid: "auth-l2",
+        userId: "local-l2",
+        email: "supervisor@demo.test",
+        firstName: "Supervisor",
+        status: "Activo",
+        assigned: "Casa Pavas",
+        roleLevel: 2,
+        customPermissions: [],
+      },
+      error: null,
+      status: 200,
+    })
+
+    const response = await PATCH(new Request("http://localhost/api/weapons", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "weapon-1", status: "Asignada", assignedTo: "Casa Pavas", ammoCount: 24 }),
+    }))
+
+    expect(response.status).toBe(200)
+    expect(admin.updates).toContainEqual({
+      table: "weapons",
+      values: { status: "Asignada", assigned_to: "Casa Pavas", ammo_count: 24 },
+      column: "id",
+      value: "weapon-1",
+    })
+  })
+
+  it("does not allow L2 to create weapons", async () => {
+    const admin = createAdminStub()
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: admin.client,
+      actor: {
+        uid: "auth-l2",
+        userId: "local-l2",
+        email: "supervisor@demo.test",
+        firstName: "Supervisor",
+        status: "Activo",
+        assigned: "Casa Pavas",
+        roleLevel: 2,
+        customPermissions: [],
+      },
+      error: null,
+      status: 200,
+    })
+
+    const response = await POST(new Request("http://localhost/api/weapons", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "Glock 17", serial: "ABC123" }),
+    }))
+
+    expect(response.status).toBe(403)
+    expect(admin.inserts).toEqual([])
   })
 })
