@@ -274,7 +274,7 @@ describe("/api/rounds", () => {
     expect(admin.inserts).toEqual([])
   })
 
-  it("accepts the current form payload and checkpoint aliases", async () => {
+  it("accepts the current form payload and checkpoint aliases without trusting created_at", async () => {
     const admin = createAdminStub()
     getAuthenticatedActorMock.mockResolvedValue({
       admin: admin.client,
@@ -297,10 +297,28 @@ describe("/api/rounds", () => {
     expect(response.status).toBe(200)
     expect(admin.inserts).toEqual([expect.objectContaining({
       values: expect.objectContaining({
-        id: ROUND_ID, name: "Ronda Norte", created_at: createdAt,
+        id: ROUND_ID, name: "Ronda Norte",
         checkpoints: [{ name: "Portón", lat: 9.9, lng: -84.1, qrCodes: ["QR-1"], nfc_codes: ["NFC-1"] }],
       }),
     })])
+    expect((admin.inserts[0] as { values: Record<string, unknown> }).values).not.toHaveProperty("created_at")
+  })
+
+  it("does not persist a manipulated but valid created_at value", async () => {
+    const admin = createAdminStub()
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: admin.client,
+      actor: { uid: "auth-l4", userId: "local-l4", email: "director@demo.test", status: "Activo", assigned: null, roleLevel: 4, customPermissions: [] },
+      error: null,
+      status: 200,
+    })
+    const response = await POST(new Request("http://localhost/api/rounds", {
+      method: "POST",
+      body: JSON.stringify({ name: "Ronda", post: "Casa Pavas", created_at: "2000-01-01T00:00:00.000Z" }),
+    }))
+
+    expect(response.status).toBe(200)
+    expect((admin.inserts[0] as { values: Record<string, unknown> }).values).not.toHaveProperty("created_at")
   })
 
   it("rejects invalid types, states, coordinates and empty patches", async () => {
@@ -364,6 +382,21 @@ describe("/api/rounds", () => {
     })
     const response = await PATCH(new Request("http://localhost/api/rounds", {
       method: "PATCH", body: JSON.stringify({ id: ROUND_ID, post: "Casa Pavas" }),
+    }))
+    expect(response.status).toBe(403)
+    expect(admin.updates).toEqual([])
+  })
+
+  it("rejects an L2 patch that moves an authorized round outside scope", async () => {
+    const admin = createAdminStub("Casa Pavas")
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: admin.client,
+      actor: { uid: "auth-l2", userId: "local-l2", email: "supervisor@demo.test", status: "Activo", assigned: "BCR | Casa Pavas", roleLevel: 2, customPermissions: [] },
+      error: null,
+      status: 200,
+    })
+    const response = await PATCH(new Request("http://localhost/api/rounds", {
+      method: "PATCH", body: JSON.stringify({ id: ROUND_ID, post: "Otro Puesto" }),
     }))
     expect(response.status).toBe(403)
     expect(admin.updates).toEqual([])

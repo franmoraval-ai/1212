@@ -139,7 +139,8 @@ function validateRoundDto(body: unknown, mode: "post" | "patch"): ValidationResu
     if (typeof body.created_at !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(body.created_at) || !Number.isFinite(Date.parse(body.created_at))) {
       return { ok: false, error: "created_at debe ser una fecha ISO válida." }
     }
-    payload.created_at = new Date(body.created_at).toISOString()
+    // Compatibilidad con clientes existentes: la fecha se valida, pero no se
+    // persiste. PostgreSQL asigna created_at mediante su DEFAULT now().
   }
   if (mode === "patch") delete payload.id
   if (mode === "patch" && Object.keys(payload).length === 0) return { ok: false, error: "No hay cambios para aplicar." }
