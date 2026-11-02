@@ -5,7 +5,7 @@ import { supabase } from '@/lib/supabase';
 import type { Session as SupabaseSession, User as SupabaseUser } from '@supabase/supabase-js';
 import { normalizePermissions, type CustomPermission } from '@/lib/access-control';
 import { fetchInternalApi } from '@/lib/internal-api';
-import { clearOperationalBrowserStorage } from '@/lib/client-signout';
+import { clearAuthenticatedServiceWorkerCaches, clearOperationalBrowserStorage } from '@/lib/client-signout';
 import { isInvalidRefreshTokenError } from '@/lib/auth-session-errors';
 
 const SESSION_BACKUP_STORAGE_KEY = 'ho_auth_session_backup_v1';
@@ -281,6 +281,7 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
       const incomingUserId = String(sessionUser?.id ?? '').trim();
       const cachedUserId = String(cachedUser.current?.uid ?? '').trim();
       if (incomingUserId && cachedUserId && incomingUserId !== cachedUserId) {
+        void clearAuthenticatedServiceWorkerCaches();
         clearOperationalBrowserStorage(window.localStorage);
         clearOperationalBrowserStorage(window.sessionStorage);
         clearCachedUser();
@@ -328,6 +329,7 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
       if (session) {
         persistStoredSessionBackup(session);
       } else if (event === 'SIGNED_OUT') {
+        void clearAuthenticatedServiceWorkerCaches();
         clearStoredSessionBackup();
         clearCachedUser();
         clearOperationalBrowserStorage(window.localStorage);

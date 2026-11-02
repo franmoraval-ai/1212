@@ -1,5 +1,22 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 
+export async function clearAuthenticatedServiceWorkerCaches() {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return
+
+  const message = { type: "CLEAR_AUTH_CACHE" }
+  try {
+    if (navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage(message)
+      return
+    }
+
+    const registration = await navigator.serviceWorker.ready
+    registration.active?.postMessage(message)
+  } catch {
+    // Cache cleanup is best-effort and must never block local sign-out.
+  }
+}
+
 function clearBrowserStorage(storage: Storage | undefined) {
   if (!storage) return
 
@@ -73,6 +90,7 @@ export async function performClientSignOut(supabase: SupabaseClient, redirectTo 
   }
 
   if (typeof window !== "undefined") {
+    void clearAuthenticatedServiceWorkerCaches()
     clearBrowserStorage(window.localStorage)
     clearBrowserStorage(window.sessionStorage)
     clearAuthCookies()
