@@ -58,8 +58,9 @@ async function buildInternalApiHeaders(
 ) {
   const headers = new Headers(init.headers ?? undefined)
   const hasBody = init.body !== undefined && init.body !== null
+  const isFormDataBody = typeof FormData !== "undefined" && init.body instanceof FormData
 
-  if (hasBody && !headers.has("Content-Type")) {
+  if (hasBody && !isFormDataBody && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json")
   }
 

@@ -139,6 +139,22 @@ describe("fetchInternalApi", () => {
     expect(capturedHeaders?.get("Content-Type")).toBe("multipart/form-data")
   })
 
+  it("leaves Content-Type unset for FormData so fetch can add its boundary", async () => {
+    const supabase = createSupabaseStub()
+    let capturedHeaders: Headers | null = null
+
+    globalThis.fetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      capturedHeaders = new Headers(init?.headers ?? undefined)
+      return new Response("ok", { status: 200 })
+    })
+
+    const formData = new FormData()
+    formData.set("pdf", new Blob(["pdf"], { type: "application/pdf" }), "boleta.pdf")
+    await fetchInternalApi(supabase as any, "/api/upload", { method: "POST", body: formData })
+
+    expect(capturedHeaders?.get("Content-Type")).toBeNull()
+  })
+
   it("deduplicates concurrent session reads when requests start together", async () => {
     const supabase = createSupabaseStub("tok-cached")
 

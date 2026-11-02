@@ -225,6 +225,28 @@ export function formatSupervisionYesNo(value: unknown) {
   return status === "CONFORME" ? "SI" : "NO"
 }
 
+export function buildSingleSupervisionPdfData(detailedReport: Record<string, unknown>) {
+  const score = getChecklistScore(detailedReport)
+  const geo = getSupervisionGeoRiskSummary(detailedReport)
+  const evidence = getSupervisionEvidenceSummary(detailedReport)
+  return {
+    title: "BOLETA DE SUPERVISIÓN - INDIVIDUAL",
+    headers: ["CODIGO", "FECHA/HORA", "OPERACIÓN/PUESTO", "OFICIAL", "RESULTADO", "GPS/RIESGO", "CHECKLIST", "EVIDENCIA/PROPIEDAD", "CIERRE EJECUTIVO"],
+    rows: [[
+      getSupervisionReportCode(detailedReport),
+      formatSupervisionExportDateTime(detailedReport.createdAt),
+      `${String(detailedReport.operationName ?? "—")}\n${String(detailedReport.reviewPost ?? "—")}\n${String(detailedReport.type ?? "—")}`,
+      `${String(detailedReport.officerName ?? "—")}\nID:${String(detailedReport.idNumber ?? "—")}\nTEL:${String(detailedReport.officerPhone ?? "—")}`,
+      `${getExecutiveResult(detailedReport)}\nEstado: ${getSupervisionStatusLabel(detailedReport.status)}\nCumplimiento: ${score.pct}% (${score.passed}/${score.total})`,
+      `GPS: ${getSupervisionGpsText(detailedReport)}\nRiesgo: ${geo.label}\nVelocidad: ${geo.speedText}`,
+      `U:${formatSupervisionYesNo((detailedReport.checklist as Record<string, unknown> | undefined)?.uniform)} E:${formatSupervisionYesNo((detailedReport.checklist as Record<string, unknown> | undefined)?.equipment)} P:${formatSupervisionYesNo((detailedReport.checklist as Record<string, unknown> | undefined)?.punctuality)} S:${formatSupervisionYesNo((detailedReport.checklist as Record<string, unknown> | undefined)?.service)}\nJustif: ${getSupervisionChecklistReasonSummary(detailedReport)}`,
+      `${evidence.summary}\nPropiedad: ${getSupervisionPropertySummary(detailedReport)}`,
+      `${getSupervisionExecutiveSummary(detailedReport)}\nCalidad: ${getSupervisionQualityFlagSummary(detailedReport)}\nObs: ${String(detailedReport.observations ?? "—")}`,
+    ]] as (string | number)[][],
+    filename: `HO_BOLETA_SUPERVISION_${getSupervisionReportCode(detailedReport)}`,
+  }
+}
+
 export function getSupervisionChecklistReasonSummary(report: Record<string, unknown>) {
   return [
     (report.checklistReasons as Record<string, unknown> | undefined)?.uniform,

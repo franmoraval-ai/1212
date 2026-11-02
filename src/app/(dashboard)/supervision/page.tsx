@@ -23,6 +23,8 @@ import {
   Search,
   ChevronsUpDown,
   Check,
+  MessageCircle,
+  Send,
 } from "lucide-react"
 import { useSupervisionContext } from "@/hooks/use-supervision-context"
 import { useSupabase, useUser } from "@/supabase"
@@ -56,7 +58,7 @@ import {
   getSupervisionGpsText, getSupervisionGeoRiskSummary,
   getSupervisionEvidenceSummary, getSupervisionExecutiveSummary,
   buildSupervisionPhotoFileName, parseSupervisionGps,
-  buildSupervisionV2Checklist,
+  buildSingleSupervisionPdfData, buildSupervisionV2Checklist,
   matchesSupervisionOfficerSearch,
   type SupervisionChecklistEntry,
   type SupervisionChecklistStatus,
@@ -106,6 +108,13 @@ function createInitialChecklistEntries(): Record<SupervisionChecklistKey, Superv
   }])) as Record<SupervisionChecklistKey, SupervisionChecklistEntry>
 }
 
+type WhatsappRecipient = {
+  id: string
+  firstName: string
+  roleLevel: number
+  whatsappPhone: string
+}
+
 export default function SupervisionPage() {
   const { supabase, user } = useSupabase()
   const { isUserLoading } = useUser()
@@ -143,6 +152,12 @@ export default function SupervisionPage() {
   const [preregisterOfficerPhone, setPreregisterOfficerPhone] = useState("")
   const [officerSearchOpen, setOfficerSearchOpen] = useState(false)
   const [officerSearch, setOfficerSearch] = useState("")
+  const [whatsappOpen, setWhatsappOpen] = useState(false)
+  const [whatsappReport, setWhatsappReport] = useState<Record<string, unknown> | null>(null)
+  const [whatsappRecipientId, setWhatsappRecipientId] = useState("")
+  const [whatsappRecipients, setWhatsappRecipients] = useState<WhatsappRecipient[]>([])
+  const [whatsappRecipientsLoading, setWhatsappRecipientsLoading] = useState(false)
+  const [isSendingWhatsapp, setIsSendingWhatsapp] = useState(false)
   const prefillAppliedRef = useRef(false)
   const contextErrorShownRef = useRef(false)
   const saveLockRef = useRef(false)
@@ -150,6 +165,7 @@ export default function SupervisionPage() {
   const canEditSupervisionRecords = roleLevel >= 4
   const canEditSupervisionStatusNotes = roleLevel >= 2
   const canGenerateAiSummary = roleLevel >= 3
+  const canSendSupervisionWhatsapp = roleLevel >= 2
   const draftStorageKey = useMemo(() => getSupervisionDraftStorageKey(user), [user])
 
   const supervisionListSelect = useMemo(
@@ -1374,30 +1390,83 @@ export default function SupervisionPage() {
     const detailedReport = String(report.id ?? "").trim()
       ? (await fetchDetailedReportsByIds([String(report.id ?? "")]))[0] ?? report
       : report
-    const score = getChecklistScore(detailedReport)
-    const geo = getSupervisionGeoRiskSummary(detailedReport)
-    const evidence = getSupervisionEvidenceSummary(detailedReport)
-    const rows: (string | number)[][] = [[
-      getSupervisionReportCode(detailedReport),
-      formatSupervisionExportDateTime(detailedReport.createdAt),
-      `${String(detailedReport.operationName ?? "—")}\n${String(detailedReport.reviewPost ?? "—")}\n${String(detailedReport.type ?? "—")}`,
-      `${String(detailedReport.officerName ?? "—")}\nID:${String(detailedReport.idNumber ?? "—")}\nTEL:${String(detailedReport.officerPhone ?? "—")}`,
-      `${getExecutiveResult(detailedReport)}\nEstado: ${getSupervisionStatusLabel(detailedReport.status)}\nCumplimiento: ${score.pct}% (${score.passed}/${score.total})`,
-      `GPS: ${getSupervisionGpsText(detailedReport)}\nRiesgo: ${geo.label}\nVelocidad: ${geo.speedText}`,
-      `U:${formatSupervisionYesNo((detailedReport.checklist as Record<string, unknown> | undefined)?.uniform)} E:${formatSupervisionYesNo((detailedReport.checklist as Record<string, unknown> | undefined)?.equipment)} P:${formatSupervisionYesNo((detailedReport.checklist as Record<string, unknown> | undefined)?.punctuality)} S:${formatSupervisionYesNo((detailedReport.checklist as Record<string, unknown> | undefined)?.service)}\nJustif: ${getSupervisionChecklistReasonSummary(detailedReport)}`,
-      `${evidence.summary}\nPropiedad: ${getSupervisionPropertySummary(detailedReport)}`,
-      `${getSupervisionExecutiveSummary(detailedReport)}\nCalidad: ${getSupervisionQualityFlagSummary(detailedReport)}\nObs: ${String(detailedReport.observations ?? "—")}`,
-    ]]
+    const pdfData = buildSingleSupervisionPdfData(detailedReport)
 
     const result = await exportToPdf(
-      "BOLETA DE SUPERVISIÓN - INDIVIDUAL",
-      ["CODIGO", "FECHA/HORA", "OPERACIÓN/PUESTO", "OFICIAL", "RESULTADO", "GPS/RIESGO", "CHECKLIST", "EVIDENCIA/PROPIEDAD", "CIERRE EJECUTIVO"],
-      rows,
-      `HO_BOLETA_SUPERVISION_${getSupervisionReportCode(detailedReport)}`
+      pdfData.title,
+      pdfData.headers,
+      pdfData.rows,
+      pdfData.filename
     )
 
     if (result.ok) toast({ title: "PDF individual", description: "Boleta exportada correctamente." })
     else toast({ title: "Error al exportar", description: result.error, variant: "destructive" })
+  }
+
+  const handleOpenWhatsapp = async (report: Record<string, unknown>) => {
+    setWhatsappReport(report)
+    setWhatsappRecipientId("")
+    setWhatsappOpen(true)
+    setWhatsappRecipientsLoading(true)
+
+    try {
+      const response = await fetchInternalApi(supabase, "/api/personnel/context", { method: "GET", cache: "no-store" })
+      const body = await response.json().catch(() => ({})) as {
+        personnel?: Array<Record<string, unknown>>
+        error?: string
+      }
+      if (!response.ok) throw new Error(String(body.error ?? "No se pudieron cargar destinatarios."))
+
+      const recipients = (Array.isArray(body.personnel) ? body.personnel : [])
+        .filter((person) => ["active", "activo"].includes(String(person.status ?? "").trim().toLowerCase()))
+        .map((person) => ({
+          id: String(person.id ?? ""),
+          firstName: String(person.firstName ?? person.email ?? "Usuario"),
+          roleLevel: Number(person.roleLevel ?? 1),
+          whatsappPhone: String(person.whatsappPhone ?? "").replace(/[^0-9]/g, ""),
+        }))
+        .filter((person) => person.id && person.roleLevel >= 2 && person.whatsappPhone.length >= 8)
+        .sort((left, right) => left.firstName.localeCompare(right.firstName))
+      setWhatsappRecipients(recipients)
+    } catch (error) {
+      setWhatsappRecipients([])
+      toast({
+        title: "WhatsApp",
+        description: error instanceof Error ? error.message : "No se pudieron cargar destinatarios.",
+        variant: "destructive",
+      })
+    } finally {
+      setWhatsappRecipientsLoading(false)
+    }
+  }
+
+  const handleSendWhatsapp = async () => {
+    const supervisionId = String(whatsappReport?.id ?? "").trim()
+    if (!supervisionId || !whatsappRecipientId || isSendingWhatsapp) return
+
+    setIsSendingWhatsapp(true)
+    try {
+      const response = await fetchInternalApi(supabase, "/api/supervisions/whatsapp", {
+        method: "POST",
+        body: JSON.stringify({ supervisionId, recipientUserId: whatsappRecipientId }),
+      })
+      const body = await response.json().catch(() => ({})) as { error?: string; recipient?: string }
+      if (!response.ok) throw new Error(String(body.error ?? "No se pudo enviar la boleta."))
+
+      setWhatsappOpen(false)
+      toast({
+        title: "Boleta enviada",
+        description: `Meta aceptó el envío para ${String(body.recipient ?? "el destinatario")}.`,
+      })
+    } catch (error) {
+      toast({
+        title: "No se pudo enviar",
+        description: error instanceof Error ? error.message : "Error enviando la boleta por WhatsApp.",
+        variant: "destructive",
+      })
+    } finally {
+      setIsSendingWhatsapp(false)
+    }
   }
 
   if (isUserLoading) return null
@@ -1742,6 +1811,47 @@ export default function SupervisionPage() {
         </DialogContent>
       </Dialog>
 
+      <Dialog open={whatsappOpen} onOpenChange={(open) => {
+        if (isSendingWhatsapp) return
+        setWhatsappOpen(open)
+      }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Enviar boleta por WhatsApp</DialogTitle>
+            <DialogDescription>
+              {whatsappReport ? `${getSupervisionReportCode(whatsappReport)} · ${String(whatsappReport.reviewPost ?? "Sin puesto")}` : "Seleccione un destinatario."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="whatsapp-recipient">Destinatario</Label>
+            <Select value={whatsappRecipientId} onValueChange={setWhatsappRecipientId} disabled={whatsappRecipientsLoading || isSendingWhatsapp}>
+              <SelectTrigger id="whatsapp-recipient" className="h-11">
+                <SelectValue placeholder={whatsappRecipientsLoading ? "Cargando destinatarios..." : "Seleccione personal con WhatsApp"} />
+              </SelectTrigger>
+              <SelectContent>
+                {whatsappRecipients.map((recipient) => (
+                  <SelectItem key={recipient.id} value={recipient.id}>
+                    {recipient.firstName} · L{recipient.roleLevel} · termina en {recipient.whatsappPhone.slice(-4)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {!whatsappRecipientsLoading && whatsappRecipients.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No hay personal activo con un número de WhatsApp configurado.</p>
+            ) : null}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setWhatsappOpen(false)} disabled={isSendingWhatsapp}>
+              Cancelar
+            </Button>
+            <Button type="button" onClick={() => void handleSendWhatsapp()} disabled={!whatsappRecipientId || isSendingWhatsapp} className="gap-2">
+              {isSendingWhatsapp ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+              Enviar PDF
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between mb-8 gap-4">
           <div className="space-y-1">
@@ -1818,6 +1928,18 @@ export default function SupervisionPage() {
                         >
                           <FileDown className="w-3.5 h-3.5" />
                         </Button>
+                        {canSendSupervisionWhatsapp ? (
+                          <Button
+                            onClick={() => void handleOpenWhatsapp(report as unknown as Record<string, unknown>)}
+                            size="sm"
+                            variant="outline"
+                            title="Enviar boleta por WhatsApp"
+                            aria-label="Enviar boleta por WhatsApp"
+                            className="h-8 border-emerald-400/30 text-emerald-300 hover:bg-emerald-400/10"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                          </Button>
+                        ) : null}
                         {canEditSupervisionStatusNotes ? (
                           <Button
                             onClick={() => handleOpenEdit(report as unknown as Record<string, unknown>)}
@@ -1907,6 +2029,18 @@ export default function SupervisionPage() {
                               >
                                 <FileDown className="w-3.5 h-3.5" />
                               </Button>
+                              {canSendSupervisionWhatsapp ? (
+                                <Button
+                                  onClick={() => void handleOpenWhatsapp(report as unknown as Record<string, unknown>)}
+                                  size="sm"
+                                  variant="outline"
+                                  title="Enviar boleta por WhatsApp"
+                                  aria-label="Enviar boleta por WhatsApp"
+                                  className="h-8 border-emerald-400/30 text-emerald-300 hover:bg-emerald-400/10"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                </Button>
+                              ) : null}
                               {canEditSupervisionStatusNotes ? (
                                 <Button
                                   onClick={() => handleOpenEdit(report as unknown as Record<string, unknown>)}
