@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { flushOfflineMutations, getQueuedOfflineMutationsByTable, runMutationWithOffline } from "@/lib/offline-mutations"
+import { setOfflineOwner } from "@/lib/offline-owner"
 
 const { fetchInternalApiMock } = vi.hoisted(() => ({
   fetchInternalApiMock: vi.fn(),
@@ -16,12 +17,17 @@ function setOffline(value: boolean) {
   })
 }
 
+function offlineSupabase() {
+  return { auth: { getSession: vi.fn(async () => ({ data: { session: { user: { id: "auth-user-1" } } } })) } } as never
+}
+
 describe("offline mutations", () => {
   beforeEach(() => {
     window.localStorage.clear()
     vi.restoreAllMocks()
     vi.useRealTimers()
     setOffline(true)
+    setOfflineOwner("auth-user-1")
     fetchInternalApiMock.mockReset()
   })
 
@@ -43,10 +49,10 @@ describe("offline mutations", () => {
       },
     }
 
-    await runMutationWithOffline({} as never, request)
+    await runMutationWithOffline(offlineSupabase(), request)
 
     vi.setSystemTime(new Date("2026-04-01T10:00:30.000Z"))
-    await runMutationWithOffline({} as never, {
+    await runMutationWithOffline(offlineSupabase(), {
       ...request,
       payload: {
         ...request.payload,
@@ -70,10 +76,10 @@ describe("offline mutations", () => {
       },
     }
 
-    await runMutationWithOffline({} as never, request)
+    await runMutationWithOffline(offlineSupabase(), request)
 
     vi.setSystemTime(new Date("2026-04-01T11:03:00.000Z"))
-    await runMutationWithOffline({} as never, request)
+    await runMutationWithOffline(offlineSupabase(), request)
 
     expect(getQueuedOfflineMutationsByTable("internal_notes")).toHaveLength(2)
   })
@@ -82,6 +88,7 @@ describe("offline mutations", () => {
     setOffline(false)
 
     const supabase = {
+      auth: { getSession: vi.fn(async () => ({ data: { session: { user: { id: "auth-user-1" } } } })) },
       from: vi.fn(() => ({
         insert: vi.fn(async () => ({ error: { message: "Service unavailable" } })),
       })),
@@ -109,6 +116,7 @@ describe("offline mutations", () => {
     }))
 
     const supabase = {
+      auth: { getSession: vi.fn(async () => ({ data: { session: { user: { id: "auth-user-1" } } } })) },
       from: fromMock,
     } as never
 
@@ -129,15 +137,43 @@ describe("offline mutations", () => {
     expect(getQueuedOfflineMutationsByTable("supervisions")[0]?.lastError).toBe("fetch failed")
   })
 
+  it("hides and refuses to flush another user's queue", async () => {
+    await runMutationWithOffline(offlineSupabase(), {
+      table: "incidents",
+      action: "insert",
+      payload: { id: "incident-owner-a" },
+      forceQueue: true,
+    })
+    setOfflineOwner("auth-user-2")
+    const supabase = {
+      auth: { getSession: vi.fn(async () => ({ data: { session: { user: { id: "auth-user-2" } } } })) },
+      from: vi.fn(),
+    } as never
+
+    expect(getQueuedOfflineMutationsByTable("incidents")).toHaveLength(0)
+    await expect(flushOfflineMutations(supabase)).resolves.toMatchObject({ synced: 0, pending: 0 })
+    expect((supabase as { from: ReturnType<typeof vi.fn> }).from).not.toHaveBeenCalled()
+    setOfflineOwner("auth-user-1")
+    expect(getQueuedOfflineMutationsByTable("incidents")).toHaveLength(1)
+  })
+
+  it("quarantines legacy records without assigning them to the active user", () => {
+    window.localStorage.setItem("ho_offline_mutation_queue_v1", JSON.stringify([{ id: "legacy", table: "incidents", action: "insert" }]))
+
+    expect(getQueuedOfflineMutationsByTable("incidents")).toHaveLength(0)
+    expect(window.localStorage.getItem("ho_offline_legacy_quarantine_v1")).toContain("legacy")
+    expect(window.localStorage.getItem("ho_offline_mutation_queue_v1")).not.toContain("legacy")
+  })
+
   it("flushes round reports before lower priority offline mutations", async () => {
     setOffline(true)
 
-    await runMutationWithOffline({} as never, {
+    await runMutationWithOffline(offlineSupabase(), {
       table: "incidents",
       action: "insert",
       payload: { id: "incident-1", description: "Novedad" },
     })
-    await runMutationWithOffline({} as never, {
+    await runMutationWithOffline(offlineSupabase(), {
       table: "round_reports",
       action: "insert",
       payload: { id: "report-1", round_id: "round-1", officer_id: "auth-user-1" },
@@ -146,6 +182,7 @@ describe("offline mutations", () => {
     setOffline(false)
     const executionOrder: string[] = []
     const supabase = {
+      auth: { getSession: vi.fn(async () => ({ data: { session: { user: { id: "auth-user-1" } } } })) },
       from: vi.fn((table: string) => ({
         insert: vi.fn(async () => {
           executionOrder.push(table)
@@ -161,7 +198,7 @@ describe("offline mutations", () => {
   })
 
   it("flushes server-mediated mutations through their authenticated endpoint", async () => {
-    await runMutationWithOffline({} as never, {
+    await runMutationWithOffline(offlineSupabase(), {
       table: "supervisions",
       action: "insert",
       endpoint: "/api/supervisions",
@@ -179,7 +216,7 @@ describe("offline mutations", () => {
     }))
     const fromMock = vi.fn()
 
-    const result = await flushOfflineMutations({ from: fromMock } as never)
+    const result = await flushOfflineMutations({ auth: { getSession: vi.fn(async () => ({ data: { session: { user: { id: "auth-user-1" } } } })) }, from: fromMock } as never)
 
     expect(result).toMatchObject({ synced: 1, pending: 0, dropped: 0 })
     expect(fetchInternalApiMock).toHaveBeenCalledWith(

@@ -7,7 +7,7 @@ describe("clearOperationalBrowserStorage", () => {
     Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: undefined })
   })
 
-  it("removes operational data while preserving the active auth handoff", () => {
+  it("preserves isolated offline queues while removing other operational data", () => {
     window.localStorage.setItem("ho_auth_session_backup_v1", "session")
     window.localStorage.setItem("ho_auth_user_cache_v1", "profile")
     window.localStorage.setItem("ho_offline_mutation_queue_v1", "sensitive queue")
@@ -18,7 +18,7 @@ describe("clearOperationalBrowserStorage", () => {
 
     expect(window.localStorage.getItem("ho_auth_session_backup_v1")).toBe("session")
     expect(window.localStorage.getItem("ho_auth_user_cache_v1")).toBe("profile")
-    expect(window.localStorage.getItem("ho_offline_mutation_queue_v1")).toBeNull()
+    expect(window.localStorage.getItem("ho_offline_mutation_queue_v1")).toBe("sensitive queue")
     expect(window.localStorage.getItem("ho_station_shift_v1")).toBeNull()
     expect(window.localStorage.getItem("unrelated_app_setting")).toBe("keep")
   })

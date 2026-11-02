@@ -148,6 +148,7 @@ describe("provider legacy session migration", () => {
   it("invalidates a pending legacy restore after SIGNED_OUT", async () => {
     const userResult = deferred<{ data: { user: typeof legacyUser }; error: null }>()
     window.localStorage.setItem(LEGACY_KEY, JSON.stringify({ accessToken: "legacy-access", refreshToken: "legacy-refresh" }))
+    window.localStorage.setItem("ho_offline_mutation_queue_v1", "pending")
     validatorAuthMock.setSession.mockResolvedValue({ data: { session: { access_token: "fresh-access", refresh_token: "fresh-refresh" } }, error: null })
     validatorAuthMock.getUser.mockReturnValue(userResult.promise)
 
@@ -158,5 +159,6 @@ describe("provider legacy session migration", () => {
 
     expect(supabaseMock.auth.setSession).not.toHaveBeenCalled()
     expect(window.localStorage.getItem(LEGACY_KEY)).toBeNull()
+    expect(window.localStorage.getItem("ho_offline_mutation_queue_v1")).toBe("pending")
   })
 })

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { fetchInternalApi } from "@/lib/internal-api"
+import { getOfflineOwnerContext, getVerifiedOfflineOwner, quarantineLegacyOfflineRecords } from "@/lib/offline-owner"
 
 const STORAGE_KEY = "ho_offline_round_session_ops_v1"
 const DROPPED_STORAGE_KEY = "ho_offline_round_session_ops_dead_letter_v1"
@@ -51,6 +52,7 @@ type RoundSessionOperationPayload = RoundSessionStartPayload | RoundSessionEvent
 
 type RoundSessionOperation = {
   id: string
+  ownerId?: string
   kind: RoundSessionOperationKind
   sessionId: string
   payload: RoundSessionOperationPayload
@@ -82,7 +84,7 @@ function notifyQueueChanged() {
   window.dispatchEvent(new CustomEvent(OFFLINE_ROUND_SESSION_OPS_CHANGED_EVENT))
 }
 
-function readQueue() {
+function readAllQueue() {
   if (!isBrowser()) return [] as RoundSessionOperation[]
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
@@ -94,13 +96,23 @@ function readQueue() {
   }
 }
 
-function saveQueue(queue: RoundSessionOperation[]) {
+function readQueue(ownerId = getOfflineOwnerContext().userId) {
+  const all = readAllQueue()
+  const legacy = all.filter((item) => !item.ownerId)
+  if (legacy.length && quarantineLegacyOfflineRecords(STORAGE_KEY, legacy)) {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(all.filter((item) => item.ownerId)))
+  }
+  return ownerId ? all.filter((item) => item.ownerId === ownerId) : []
+}
+
+function saveQueue(ownerId: string, queue: RoundSessionOperation[], processedIds?: Set<string>) {
   if (!isBrowser()) return
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(queue))
+  const preserved = readAllQueue().filter((item) => item.ownerId !== ownerId || (processedIds !== undefined && !processedIds.has(item.id)))
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify([...preserved, ...queue]))
   notifyQueueChanged()
 }
 
-function readDroppedQueue() {
+function readAllDroppedQueue() {
   if (!isBrowser()) return [] as DroppedRoundSessionOperation[]
   try {
     const raw = window.localStorage.getItem(DROPPED_STORAGE_KEY)
@@ -112,13 +124,23 @@ function readDroppedQueue() {
   }
 }
 
-function saveDroppedQueue(queue: DroppedRoundSessionOperation[]) {
+function readDroppedQueue(ownerId = getOfflineOwnerContext().userId) {
+  const all = readAllDroppedQueue()
+  const legacy = all.filter((item) => !item.ownerId)
+  if (legacy.length && quarantineLegacyOfflineRecords(DROPPED_STORAGE_KEY, legacy)) {
+    window.localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify(all.filter((item) => item.ownerId)))
+  }
+  return ownerId ? all.filter((item) => item.ownerId === ownerId) : []
+}
+
+function saveDroppedQueue(ownerId: string, queue: DroppedRoundSessionOperation[]) {
   if (!isBrowser()) return
-  window.localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify(queue.slice(0, 200)))
+  const preserved = readAllDroppedQueue().filter((item) => item.ownerId !== ownerId)
+  window.localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify([...preserved, ...queue.slice(0, 200)]))
   notifyQueueChanged()
 }
 
-function readSessionMap() {
+function readAllSessionMap() {
   if (!isBrowser()) return {} as Record<string, string>
   try {
     const raw = window.localStorage.getItem(SESSION_MAP_KEY)
@@ -130,21 +152,36 @@ function readSessionMap() {
   }
 }
 
-function saveSessionMap(map: Record<string, string>) {
+function readSessionMap(ownerId = getOfflineOwnerContext().userId) {
+  const all = readAllSessionMap() as Record<string, unknown>
+  const legacyEntries = Object.entries(all).filter(([, value]) => typeof value === "string")
+  if (legacyEntries.length && quarantineLegacyOfflineRecords(SESSION_MAP_KEY, legacyEntries)) {
+    for (const [key] of legacyEntries) delete all[key]
+    window.localStorage.setItem(SESSION_MAP_KEY, JSON.stringify(all))
+  }
+  if (!ownerId) return {} as Record<string, string>
+  const scoped = all[ownerId]
+  return scoped && typeof scoped === "object" ? scoped as Record<string, string> : {}
+}
+
+function saveSessionMap(ownerId: string, map: Record<string, string>) {
   if (!isBrowser()) return
-  window.localStorage.setItem(SESSION_MAP_KEY, JSON.stringify(map))
+  const all = readAllSessionMap() as Record<string, unknown>
+  all[ownerId] = map
+  window.localStorage.setItem(SESSION_MAP_KEY, JSON.stringify(all))
   notifyQueueChanged()
 }
 
 function quarantineDroppedOperation(item: RoundSessionOperation, reason: string) {
-  const queue = readDroppedQueue()
+  if (!item.ownerId) return
+  const queue = readDroppedQueue(item.ownerId)
   queue.unshift({
     ...item,
     droppedAt: new Date().toISOString(),
     dropReason: reason,
     lastError: reason,
   })
-  saveDroppedQueue(queue)
+  saveDroppedQueue(item.ownerId, queue)
 }
 
 function normalizeErrorMessage(error: unknown) {
@@ -217,15 +254,17 @@ export function getDroppedOfflineRoundSessionQueueItems() {
 export function removeDroppedOfflineRoundSessionQueueItem(id: string) {
   const itemId = String(id).trim()
   if (!itemId) return
-  saveDroppedQueue(readDroppedQueue().filter((item) => item.id !== itemId))
+  const ownerId = getOfflineOwnerContext().userId
+  if (ownerId) saveDroppedQueue(ownerId, readDroppedQueue(ownerId).filter((item) => item.id !== itemId))
 }
 
 export function clearDroppedOfflineRoundSessionQueue() {
-  saveDroppedQueue([])
+  const ownerId = getOfflineOwnerContext().userId
+  if (ownerId) saveDroppedQueue(ownerId, [])
 }
 
-function queueOperation(kind: RoundSessionOperationKind, sessionId: string, payload: RoundSessionOperationPayload, error?: string) {
-  const queue = readQueue()
+function queueOperation(ownerId: string, kind: RoundSessionOperationKind, sessionId: string, payload: RoundSessionOperationPayload, error?: string) {
+  const queue = readQueue(ownerId)
   const existingIndex = queue.findIndex((item) => {
     if (item.kind !== kind || item.sessionId !== sessionId) return false
     if (kind === "finish") return true
@@ -242,12 +281,13 @@ function queueOperation(kind: RoundSessionOperationKind, sessionId: string, payl
       payload,
       lastError: error ?? queue[existingIndex].lastError,
     }
-    saveQueue(queue)
+    saveQueue(ownerId, queue)
     return queue[existingIndex]
   }
 
   const nextItem: RoundSessionOperation = {
     id: createOperationId(),
+    ownerId,
     kind,
     sessionId,
     payload,
@@ -256,7 +296,7 @@ function queueOperation(kind: RoundSessionOperationKind, sessionId: string, payl
     lastError: error,
   }
   queue.push(nextItem)
-  saveQueue(queue)
+  saveQueue(ownerId, queue)
   return nextItem
 }
 
@@ -297,9 +337,11 @@ export async function startRoundSessionWithOffline(supabase: SupabaseClient, pay
     if (response.ok) {
       const sessionId = String(response.data?.sessionId ?? "").trim()
       if (sessionId) {
-        const sessionMap = readSessionMap()
+        const owner = await getVerifiedOfflineOwner(supabase)
+        if (!owner) return { ok: false, queued: false, error: "La sesión autenticada cambió antes de iniciar la ronda." }
+        const sessionMap = readSessionMap(owner.userId!)
         sessionMap[localSessionId] = sessionId
-        saveSessionMap(sessionMap)
+        saveSessionMap(owner.userId!, sessionMap)
         return { ok: true, queued: false, sessionId }
       }
     }
@@ -310,7 +352,9 @@ export async function startRoundSessionWithOffline(supabase: SupabaseClient, pay
     }
   }
 
-  queueOperation("start", localSessionId, requestPayload, "offline")
+  const owner = await getVerifiedOfflineOwner(supabase)
+  if (!owner) return { ok: false, queued: false, error: "No hay una sesión autenticada disponible para guardar la ronda offline." }
+  queueOperation(owner.userId!, "start", localSessionId, requestPayload, "offline")
   return { ok: true, queued: true, sessionId: localSessionId }
 }
 
@@ -333,7 +377,9 @@ export async function sendRoundEventForSessionWithOffline(supabase: SupabaseClie
     }
   }
 
-  queueOperation("event", payload.sessionId, payload, "offline")
+  const owner = await getVerifiedOfflineOwner(supabase)
+  if (!owner) return { ok: false, queued: false, error: "No hay una sesión autenticada disponible para guardar el evento offline." }
+  queueOperation(owner.userId!, "event", payload.sessionId, payload, "offline")
   return { ok: true, queued: true, sessionId: payload.sessionId }
 }
 
@@ -356,21 +402,29 @@ export async function finishRoundSessionWithOffline(supabase: SupabaseClient, pa
     }
   }
 
-  queueOperation("finish", payload.sessionId, payload, "offline")
+  const owner = await getVerifiedOfflineOwner(supabase)
+  if (!owner) return { ok: false, queued: false, error: "No hay una sesión autenticada disponible para cerrar la ronda offline." }
+  queueOperation(owner.userId!, "finish", payload.sessionId, payload, "offline")
   return { ok: true, queued: true, sessionId: payload.sessionId }
 }
 
 export async function flushOfflineRoundSessionOperations(supabase: SupabaseClient) {
-  const queue = readQueue()
+  const owner = await getVerifiedOfflineOwner(supabase)
+  if (!owner) return { synced: 0, failed: 0, pending: 0, dropped: 0 }
+  const queue = readQueue(owner.userId!)
   if (!queue.length) return { synced: 0, failed: 0, pending: 0, dropped: 0 }
 
   let synced = 0
   let failed = 0
   let dropped = 0
   const pending: RoundSessionOperation[] = []
-  const sessionMap = readSessionMap()
+  const sessionMap = readSessionMap(owner.userId!)
 
   for (const item of queue) {
+    const currentOwner = await getVerifiedOfflineOwner(supabase)
+    if (!currentOwner || currentOwner.userId !== owner.userId || currentOwner.generation !== owner.generation) {
+      return { synced, failed, pending: readQueue(owner.userId).length, dropped }
+    }
     if (item.kind === "start") {
       const payload = item.payload as RoundSessionStartPayload
       if (sessionMap[item.sessionId]) {
@@ -383,7 +437,7 @@ export async function flushOfflineRoundSessionOperations(supabase: SupabaseClien
         const serverSessionId = String(response.data?.sessionId ?? "").trim()
         if (serverSessionId) {
           sessionMap[item.sessionId] = serverSessionId
-          saveSessionMap(sessionMap)
+          saveSessionMap(owner.userId!, sessionMap)
           synced += 1
           continue
         }
@@ -459,6 +513,6 @@ export async function flushOfflineRoundSessionOperations(supabase: SupabaseClien
     failed += 1
   }
 
-  saveQueue(pending)
+  saveQueue(owner.userId!, pending, new Set(queue.map((item) => item.id)))
   return { synced, failed, pending: pending.length, dropped }
 }

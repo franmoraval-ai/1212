@@ -5,8 +5,9 @@ import { supabase } from '@/lib/supabase';
 import { createClient as createSupabaseClient, type User as SupabaseUser } from '@supabase/supabase-js';
 import { normalizePermissions, type CustomPermission } from '@/lib/access-control';
 import { fetchInternalApi } from '@/lib/internal-api';
-import { clearAuthenticatedServiceWorkerCaches, clearOperationalBrowserStorage } from '@/lib/client-signout';
+import { clearAuthenticatedServiceWorkerCaches } from '@/lib/client-signout';
 import { isInvalidRefreshTokenError, isTerminalSessionError } from '@/lib/auth-session-errors';
+import { setOfflineOwner } from '@/lib/offline-owner';
 
 const SESSION_BACKUP_STORAGE_KEY = 'ho_auth_session_backup_v1';
 const USER_CACHE_STORAGE_KEY = 'ho_auth_user_cache_v1';
@@ -309,12 +310,12 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
       const cachedUserId = String(cachedUser.current?.uid ?? '').trim();
       if (incomingUserId && cachedUserId && incomingUserId !== cachedUserId) {
         void clearAuthenticatedServiceWorkerCaches();
-        clearOperationalBrowserStorage(window.localStorage);
-        clearOperationalBrowserStorage(window.sessionStorage);
         clearStoredSessionBackup();
         clearCachedUser();
         cachedUser.current = null;
       }
+
+      if (incomingUserId) setOfflineOwner(incomingUserId);
 
       setPresenceEmail(sessionUser?.email?.trim().toLowerCase() ?? null);
 
@@ -328,6 +329,7 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
           return;
         }
         hasInitialUserRef.current = true;
+        setOfflineOwner(null);
         setUser(null);
         clearCachedUser();
         setIsUserLoading(false);
@@ -364,8 +366,7 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
         void clearAuthenticatedServiceWorkerCaches();
         clearStoredSessionBackup();
         clearCachedUser();
-        clearOperationalBrowserStorage(window.localStorage);
-        clearOperationalBrowserStorage(window.sessionStorage);
+        setOfflineOwner(null);
         cachedUser.current = null;
       }
 
