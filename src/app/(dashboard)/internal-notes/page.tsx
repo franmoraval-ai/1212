@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -55,6 +55,7 @@ export default function InternalNotesPage() {
   const isL4 = (appUser?.roleLevel ?? 1) >= 4
   const canResolve = (appUser?.roleLevel ?? 1) >= 2
   const actingOfficerName = (stationModeEnabled ? String(activeOfficerName).trim() : "") || String(appUser?.firstName ?? appUser?.email ?? "").trim() || "OPERADOR"
+  const { operations: operationCatalog, isLoading: isLoadingOperations } = useOperationCatalogData()
 
   const [operationName, setOperationName] = useState("")
   const [postName, setPostName] = useState("")
@@ -63,21 +64,27 @@ export default function InternalNotesPage() {
   const [detail, setDetail] = useState("")
   const [isSaving, setIsSaving] = useState(false)
   const [assignmentBusyNoteId, setAssignmentBusyNoteId] = useState("")
-  const effectivePostName = stationModeEnabled ? stationPostName : postName
   const effectiveOperationName = stationModeEnabled ? stationOperationName : operationName
+  const effectivePostName = stationModeEnabled ? stationPostName : postName
   const { notes: sortedNotes, openCount, overdueCount, assignees, reload } = useInternalNotesData()
-  const { operations: operationCatalog, isLoading: isCatalogLoading } = useOperationCatalogData()
-  const operationNames = Array.from(new Set(
-    operationCatalog
-      .filter((record) => record.isActive !== false && String(record.operationName ?? "").trim())
-      .map((record) => String(record.operationName).trim())
-  )).sort((left, right) => left.localeCompare(right, "es", { sensitivity: "base" }))
-  const postNames = Array.from(new Set(
-    operationCatalog
-      .filter((record) => record.isActive !== false && String(record.operationName ?? "").trim() === operationName)
-      .map((record) => String(record.clientName ?? "").trim())
-      .filter(Boolean)
-  )).sort((left, right) => left.localeCompare(right, "es", { sensitivity: "base" }))
+  const activeCatalog = useMemo(() => operationCatalog
+    .filter((operation) => operation.isActive !== false)
+    .map((operation) => ({
+      operationName: String(operation.operationName ?? "").trim(),
+      postName: String(operation.clientName ?? "").trim(),
+    }))
+    .filter((operation) => operation.operationName && operation.postName), [operationCatalog])
+  const operationOptions = useMemo(() => {
+    return Array.from(new Set(activeCatalog.map((operation) => operation.operationName)))
+      .sort((left, right) => left.localeCompare(right, "es"))
+  }, [activeCatalog])
+  const postOptions = useMemo(() => {
+    return Array.from(new Set(
+      activeCatalog
+        .filter((operation) => operation.operationName === operationName)
+        .map((operation) => operation.postName)
+    )).sort((left, right) => left.localeCompare(right, "es"))
+  }, [activeCatalog, operationName])
 
   const mutateInternalNote = async (method: "POST" | "PATCH" | "DELETE", body: Record<string, unknown>) => {
     const response = await fetchInternalApi(supabase, "/api/internal-notes", {
@@ -294,79 +301,85 @@ export default function InternalNotesPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {stationModeEnabled ? (
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <Label className="text-white/80 text-xs">Operación</Label>
-                  <Input value={effectiveOperationName} disabled className="bg-black/30 border-white/15 text-white" />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-white/80 text-xs">Puesto</Label>
-                  <Input value={effectivePostName} disabled className="bg-black/30 border-white/15 text-white" />
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <Label className="text-white/80 text-xs">Operación</Label>
-                  <Select
-                    value={operationName}
-                    onValueChange={(value) => {
-                      setOperationName(value)
-                      setPostName("")
-                    }}
-                    disabled={isCatalogLoading || operationNames.length === 0}
-                  >
-                    <SelectTrigger className="bg-black/30 border-white/15 text-white">
-                      <SelectValue placeholder={isCatalogLoading ? "Cargando..." : "Selecciona operación"} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {operationNames.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-white/80 text-xs">Puesto</Label>
-                  <Select value={postName} onValueChange={setPostName} disabled={!operationName || postNames.length === 0}>
-                    <SelectTrigger className="bg-black/30 border-white/15 text-white">
-                      <SelectValue placeholder={operationName ? "Selecciona puesto" : "Primero operación"} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {postNames.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-            )}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <Label className="text-white/80 text-xs">Categoría</Label>
-                <Select value={category} onValueChange={(value: NoteCategory) => setCategory(value)}>
+            <div className="space-y-1">
+              <Label className="text-white/80 text-xs">Operación</Label>
+              {stationModeEnabled ? (
+                <Input
+                  value={effectiveOperationName}
+                  disabled
+                  className="bg-black/30 border-white/15 text-white"
+                />
+              ) : (
+                <Select
+                  value={operationName}
+                  onValueChange={(value) => {
+                    setOperationName(value)
+                    setPostName("")
+                  }}
+                  disabled={isLoadingOperations || operationOptions.length === 0}
+                >
                   <SelectTrigger className="bg-black/30 border-white/15 text-white">
-                    <SelectValue placeholder="Categoría" />
+                    <SelectValue placeholder={isLoadingOperations ? "Cargando operaciones..." : "Seleccione una operación"} />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="suministros">Suministros</SelectItem>
-                    <SelectItem value="equipo">Equipo</SelectItem>
-                    <SelectItem value="infraestructura">Infraestructura</SelectItem>
-                    <SelectItem value="otro">Otro</SelectItem>
+                    {operationOptions.map((operation) => (
+                      <SelectItem key={operation} value={operation}>{operation}</SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-white/80 text-xs">Prioridad</Label>
-                <Select value={priority} onValueChange={(value: NotePriority) => setPriority(value)}>
+              )}
+            </div>
+            <div className="space-y-1">
+              <Label className="text-white/80 text-xs">Puesto</Label>
+              {stationModeEnabled ? (
+                <Input
+                  value={effectivePostName}
+                  disabled
+                  className="bg-black/30 border-white/15 text-white"
+                />
+              ) : (
+                <Select value={postName} onValueChange={setPostName} disabled={!operationName || postOptions.length === 0}>
                   <SelectTrigger className="bg-black/30 border-white/15 text-white">
-                    <SelectValue placeholder="Prioridad" />
+                    <SelectValue placeholder={operationName ? "Seleccione un puesto" : "Seleccione primero una operación"} />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="baja">Baja</SelectItem>
-                    <SelectItem value="media">Media</SelectItem>
-                    <SelectItem value="alta">Alta</SelectItem>
-                    <SelectItem value="critica">Crítica</SelectItem>
+                    {postOptions.map((post) => (
+                      <SelectItem key={post} value={post}>{post}</SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
-              </div>
+              )}
+              {!stationModeEnabled && !isLoadingOperations && operationOptions.length === 0 ? (
+                <p className="text-[11px] text-amber-300">No hay puestos activos asignados a este usuario.</p>
+              ) : null}
+            </div>
+            <div className="space-y-1">
+              <Label className="text-white/80 text-xs">Categoría</Label>
+              <Select value={category} onValueChange={(value: NoteCategory) => setCategory(value)}>
+                <SelectTrigger className="bg-black/30 border-white/15 text-white">
+                  <SelectValue placeholder="Categoría" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="suministros">Suministros</SelectItem>
+                  <SelectItem value="equipo">Equipo</SelectItem>
+                  <SelectItem value="infraestructura">Infraestructura</SelectItem>
+                  <SelectItem value="otro">Otro</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-white/80 text-xs">Prioridad</Label>
+              <Select value={priority} onValueChange={(value: NotePriority) => setPriority(value)}>
+                <SelectTrigger className="bg-black/30 border-white/15 text-white">
+                  <SelectValue placeholder="Prioridad" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="baja">Baja</SelectItem>
+                  <SelectItem value="media">Media</SelectItem>
+                  <SelectItem value="alta">Alta</SelectItem>
+                  <SelectItem value="critica">Crítica</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
 

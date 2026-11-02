@@ -378,6 +378,12 @@ export async function POST(request: Request) {
         detail: String(row.detail ?? ""),
       }),
       context: `internal-note:new:${noteId}`,
+      metadata: {
+        supervisorName: actor.firstName || actor.email,
+        site: String(row.post_name ?? ""),
+        category: String(row.category ?? "Novedad interna"),
+        priority: String(row.priority ?? "normal"),
+      },
     })
 
     return NextResponse.json({ ok: true })

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
+import type { OperationalNotificationMetadata } from "@/lib/ho-data-operational-notifications"
 import { enqueueWhatsappMessageForUserId } from "@/lib/whatsapp-outbound"
 
 function escapeForIlike(value: string) {
@@ -52,7 +53,13 @@ function isCurrentAuthorization(row: StationAuthorizationRow, now = Date.now()) 
 // Notifies the station's L2/L3 owners and always includes L4 for operational visibility.
 export async function notifyStationManagers(
   admin: SupabaseClient,
-  input: { operationName?: string; postName?: string; message: string; context: string }
+  input: {
+    operationName?: string
+    postName?: string
+    message: string
+    context: string
+    metadata?: OperationalNotificationMetadata
+  }
 ) {
   try {
     const operationName = String(input.operationName ?? "").trim()
@@ -92,7 +99,9 @@ export async function notifyStationManagers(
 
     let notified = 0
     for (const userId of recipientIds) {
-      const result = await enqueueWhatsappMessageForUserId(admin, userId, input.message, input.context)
+      const result = input.metadata
+        ? await enqueueWhatsappMessageForUserId(admin, userId, input.message, input.context, input.metadata)
+        : await enqueueWhatsappMessageForUserId(admin, userId, input.message, input.context)
       if (result.queued) notified += 1
     }
     return { notified }

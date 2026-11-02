@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { sendWhatsappDocumentTemplate } from "@/lib/whatsapp-cloud-api"
+import { sendWhatsappDocumentTemplate, sendWhatsappTemplateAlert } from "@/lib/whatsapp-cloud-api"
 
-describe("sendWhatsappDocumentTemplate", () => {
+describe("WhatsApp Cloud API", () => {
   const originalFetch = globalThis.fetch
 
   beforeEach(() => {
@@ -74,5 +74,25 @@ describe("sendWhatsappDocumentTemplate", () => {
 
     expect(result).toEqual({ ok: false, error: "Plantilla documental de WhatsApp no configurada." })
     expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
+  it("returns the wamid assigned by Meta", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ messages: [{ id: "wamid.message-123" }] }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    ))
+
+    await expect(sendWhatsappTemplateAlert("+506 8000-0000", "Alerta operativa"))
+      .resolves.toEqual({ ok: true, messageId: "wamid.message-123", messageStatus: null })
+  })
+
+  it("keeps an accepted send successful when Meta omits the id", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ messages: [] }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    ))
+
+    await expect(sendWhatsappTemplateAlert("50680000000", "Alerta operativa"))
+      .resolves.toEqual({ ok: true, messageId: null, messageStatus: null })
   })
 })
