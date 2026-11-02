@@ -9,6 +9,10 @@ function isActiveRoundStatus(value: unknown) {
   return normalized === "activa" || normalized === "active"
 }
 
+function isUniqueViolation(error: { code?: string; message?: string } | null) {
+  return error?.code === "23505" || String(error?.message ?? "").toLowerCase().includes("duplicate")
+}
+
 export async function POST(request: Request) {
   try {
     const { admin, actor, error, status } = await getAuthenticatedActor(request)
@@ -26,6 +30,7 @@ export async function POST(request: Request) {
       startedAt?: string
       expectedEndAt?: string | null
       checkpointsTotal?: number
+      idempotencyKey?: string
     }
 
     const roundId = String(body.roundId ?? "").trim()
@@ -81,8 +86,10 @@ export async function POST(request: Request) {
 
     const startedAt = String(body.startedAt ?? "").trim() || new Date().toISOString()
     const checkpointsTotal = Number(body.checkpointsTotal ?? 0)
+    const idempotencyKey = String(body.idempotencyKey ?? "").trim()
+    if (idempotencyKey.length > 128) return NextResponse.json({ error: "idempotencyKey inválida." }, { status: 400 })
 
-    const { data: existingSession, error: existingSessionError } = await admin
+    const findLegacySession = async () => admin
       .from("round_sessions")
       .select("id")
       .eq("round_id", roundId)
@@ -91,12 +98,10 @@ export async function POST(request: Request) {
       .limit(1)
       .maybeSingle<{ id: string }>()
 
-    if (existingSessionError) {
-      return NextResponse.json({ error: "No se pudo validar duplicados de sesión." }, { status: 500 })
-    }
-
-    if (existingSession?.id) {
-      return NextResponse.json({ ok: true, sessionId: existingSession.id })
+    if (!idempotencyKey) {
+      const { data: existingSession, error: existingSessionError } = await findLegacySession()
+      if (existingSessionError) return NextResponse.json({ error: "No se pudo validar duplicados de sesión." }, { status: 500 })
+      if (existingSession?.id) return NextResponse.json({ ok: true, sessionId: existingSession.id })
     }
 
     const payload = {
@@ -113,6 +118,7 @@ export async function POST(request: Request) {
       checkpoints_completed: 0,
       last_scan_at: startedAt,
       updated_at: new Date().toISOString(),
+      idempotency_key: idempotencyKey || null,
     }
 
     const { data: inserted, error: insertError } = await admin
@@ -120,6 +126,18 @@ export async function POST(request: Request) {
       .insert(payload)
       .select("id")
       .single()
+
+    if (insertError && idempotencyKey && isUniqueViolation(insertError)) {
+      const { data: existing } = await admin.from("round_sessions")
+        .select("id,round_id,officer_id,started_at,checkpoints_total")
+        .eq("officer_id", actor.uid)
+        .eq("idempotency_key", idempotencyKey)
+        .maybeSingle<{ id: string; round_id: string; officer_id: string; started_at: string | null; checkpoints_total: number | null }>()
+      if (existing?.id && existing.round_id === roundId && existing.officer_id === actor.uid && existing.started_at === startedAt && Number(existing.checkpoints_total ?? 0) === Number(payload.checkpoints_total)) {
+        return NextResponse.json({ ok: true, sessionId: existing.id, idempotent: true })
+      }
+      return NextResponse.json({ error: "La clave de idempotencia no coincide con la sesión original." }, { status: 409 })
+    }
 
     if (insertError) {
       return NextResponse.json({ error: insertError.message }, { status: 500 })

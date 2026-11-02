@@ -12,6 +12,7 @@ type RoundSessionOperationKind = "start" | "event" | "finish"
 
 type RoundSessionStartPayload = {
   localSessionId: string
+  idempotencyKey?: string
   roundId: string
   roundName?: string
   postName?: string
@@ -23,6 +24,7 @@ type RoundSessionStartPayload = {
 }
 
 type RoundSessionEventPayload = {
+  idempotencyKey?: string
   sessionId: string
   roundId: string
   checkpointId: string
@@ -330,7 +332,7 @@ export function resolveOfflineRoundSessionId(sessionId: string) {
 
 export async function startRoundSessionWithOffline(supabase: SupabaseClient, payload: Omit<RoundSessionStartPayload, "localSessionId"> & { localSessionId?: string }) : Promise<QueueRoundSessionResult> {
   const localSessionId = String(payload.localSessionId ?? "").trim() || createOfflineRoundSessionId()
-  const requestPayload: RoundSessionStartPayload = { ...payload, localSessionId }
+  const requestPayload: RoundSessionStartPayload = { ...payload, localSessionId, idempotencyKey: String(payload.idempotencyKey ?? localSessionId).trim() || localSessionId }
 
   if (!isBrowser() || window.navigator.onLine) {
     const response = await postJson<{ sessionId?: string }>(supabase, "/api/rounds/sessions/start", requestPayload)
@@ -359,12 +361,13 @@ export async function startRoundSessionWithOffline(supabase: SupabaseClient, pay
 }
 
 export async function sendRoundEventForSessionWithOffline(supabase: SupabaseClient, payload: RoundSessionEventPayload): Promise<QueueRoundSessionResult> {
-  const mappedSessionId = resolveOfflineRoundSessionId(payload.sessionId)
+  const requestPayload: RoundSessionEventPayload = { ...payload, idempotencyKey: String(payload.idempotencyKey ?? createOperationId()).trim() || createOperationId() }
+  const mappedSessionId = resolveOfflineRoundSessionId(requestPayload.sessionId)
   const shouldQueueDirectly = mappedSessionId.startsWith("local-round-session-") || (isBrowser() && !window.navigator.onLine)
 
   if (!shouldQueueDirectly) {
     const response = await postJson<{ ok?: boolean }>(supabase, `/api/rounds/sessions/${encodeURIComponent(mappedSessionId)}/event`, {
-      ...payload,
+      ...requestPayload,
       sessionId: mappedSessionId,
     })
     if (response.ok || isClosedSessionResponse(response.status, String(response.error ?? ""))) {
@@ -379,8 +382,8 @@ export async function sendRoundEventForSessionWithOffline(supabase: SupabaseClie
 
   const owner = await getVerifiedOfflineOwner(supabase)
   if (!owner) return { ok: false, queued: false, error: "No hay una sesión autenticada disponible para guardar el evento offline." }
-  queueOperation(owner.userId!, "event", payload.sessionId, payload, "offline")
-  return { ok: true, queued: true, sessionId: payload.sessionId }
+  queueOperation(owner.userId!, "event", requestPayload.sessionId, requestPayload, "offline")
+  return { ok: true, queued: true, sessionId: requestPayload.sessionId }
 }
 
 export async function finishRoundSessionWithOffline(supabase: SupabaseClient, payload: RoundSessionFinishPayload): Promise<QueueRoundSessionResult> {
