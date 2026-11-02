@@ -62,7 +62,9 @@ describe("station profiles", () => {
       }
 
       if (query.table === "station_profiles") {
-        expect(getInFilter(query, "operation_catalog_id")?.values).toEqual(["catalog-1"])
+        const operationCatalogFilter = getInFilter(query, "operation_catalog_id")
+        if (!operationCatalogFilter || operationCatalogFilter.type !== "in") throw new Error("Expected operation_catalog_id in filter")
+        expect(operationCatalogFilter.values).toEqual(["catalog-1"])
         return {
           data: [
             { id: "profile-1", operation_catalog_id: "catalog-1", is_enabled: true, device_label: "TABLET A", notes: "Principal", registered_at: null, updated_at: null },
@@ -71,7 +73,9 @@ describe("station profiles", () => {
       }
 
       if (query.table === "operation_catalog") {
-        expect(getInFilter(query, "id")?.values).toEqual(["catalog-1"])
+        const catalogIdFilter = getInFilter(query, "id")
+        if (!catalogIdFilter || catalogIdFilter.type !== "in") throw new Error("Expected id in filter")
+        expect(catalogIdFilter.values).toEqual(["catalog-1"])
         return {
           data: [
             { id: "catalog-1", operation_name: "BCR", client_name: "Casa Pavas", is_active: true },

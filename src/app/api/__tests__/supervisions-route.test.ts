@@ -233,10 +233,12 @@ describe("/api/supervisions", () => {
     }))
     expect(admin.inserts[1]).toEqual(expect.objectContaining({
       table: "supervisions",
-      values: expect.not.objectContaining({ officer_phone: expect.anything() }),
-      values: expect.not.objectContaining({ operation_catalog_id: expect.anything() }),
-      values: expect.not.objectContaining({ recorded_by_user_id: expect.anything() }),
-      values: expect.not.objectContaining({ event_occurred_at: expect.anything() }),
+      values: expect.not.objectContaining({
+        officer_phone: expect.anything(),
+        operation_catalog_id: expect.anything(),
+        recorded_by_user_id: expect.anything(),
+        event_occurred_at: expect.anything(),
+      }),
     }))
   })
 

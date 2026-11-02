@@ -11,6 +11,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { __resetInternalApiTokenCacheForTests, fetchInternalApi } from "@/lib/internal-api"
 
+function readCapturedHeaders(value: Headers | null): Headers | null {
+  return value
+}
+
 // ── Supabase client stub ─────────────────────────────────────────────
 function createSupabaseStub(accessToken = "valid-token") {
   let refreshCalled = false
@@ -62,7 +66,7 @@ describe("fetchInternalApi", () => {
 
     await fetchInternalApi(supabase as any, "/api/test", { method: "GET" })
 
-    expect(capturedHeaders?.get("Authorization")).toBe("Bearer tok-abc")
+    expect(readCapturedHeaders(capturedHeaders)?.get("Authorization")).toBe("Bearer tok-abc")
   })
 
   it("retries with refreshed token when first call returns 401", async () => {
@@ -118,7 +122,7 @@ describe("fetchInternalApi", () => {
       body: JSON.stringify({ foo: 1 }),
     })
 
-    expect(capturedHeaders?.get("Content-Type")).toBe("application/json")
+    expect(readCapturedHeaders(capturedHeaders)?.get("Content-Type")).toBe("application/json")
   })
 
   it("does not overwrite explicit Content-Type header", async () => {
@@ -136,7 +140,7 @@ describe("fetchInternalApi", () => {
       headers: { "Content-Type": "multipart/form-data" },
     })
 
-    expect(capturedHeaders?.get("Content-Type")).toBe("multipart/form-data")
+    expect(readCapturedHeaders(capturedHeaders)?.get("Content-Type")).toBe("multipart/form-data")
   })
 
   it("leaves Content-Type unset for FormData so fetch can add its boundary", async () => {
@@ -152,7 +156,7 @@ describe("fetchInternalApi", () => {
     formData.set("pdf", new Blob(["pdf"], { type: "application/pdf" }), "boleta.pdf")
     await fetchInternalApi(supabase as any, "/api/upload", { method: "POST", body: formData })
 
-    expect(capturedHeaders?.get("Content-Type")).toBeNull()
+    expect(readCapturedHeaders(capturedHeaders)?.get("Content-Type")).toBeNull()
   })
 
   it("deduplicates concurrent session reads when requests start together", async () => {
@@ -232,6 +236,6 @@ describe("Hook Data Pattern Contract", () => {
     await fetchInternalApi(supabase as any, "/api/test", {}, { refreshIfMissingToken: false })
 
     // No Authorization header when token is empty and refresh is turned off
-    expect(capturedHeaders?.get("Authorization")).toBeNull()
+    expect(readCapturedHeaders(capturedHeaders)?.get("Authorization")).toBeNull()
   })
 })

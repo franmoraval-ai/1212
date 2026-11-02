@@ -24,8 +24,12 @@ describe("station officer authorizations", () => {
       }
 
       if (query.table === "station_officer_authorizations") {
-        expect(getEqFilter(query, "operation_catalog_id")?.value).toBe("catalog-1")
-        expect(getEqFilter(query, "officer_user_id")?.value).toBe("officer-1")
+        const operationFilter = getEqFilter(query, "operation_catalog_id")
+        const officerFilter = getEqFilter(query, "officer_user_id")
+        if (!operationFilter || operationFilter.type !== "eq") throw new Error("Expected operation_catalog_id eq filter")
+        if (!officerFilter || officerFilter.type !== "eq") throw new Error("Expected officer_user_id eq filter")
+        expect(operationFilter.value).toBe("catalog-1")
+        expect(officerFilter.value).toBe("officer-1")
         return {
           data: [{ officer_user_id: "officer-1", is_active: true, valid_from: null, valid_to: null }],
         }
@@ -105,7 +109,7 @@ describe("station officer authorizations", () => {
     const admin = createAuthorizationAdmin((query) => {
       if (query.table === "users") {
         const roleLevelFilter = getEqFilter(query, "role_level")
-        if (roleLevelFilter?.value === 1) {
+        if (roleLevelFilter?.type === "eq" && roleLevelFilter.value === 1) {
           return {
             data: [
               {
