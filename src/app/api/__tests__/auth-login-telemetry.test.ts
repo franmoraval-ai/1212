@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }))
+vi.mock("@/lib/server-auth", () => ({ getAdminClient: () => ({ admin: { rpc } }) }))
 import { POST as loginPost } from "@/app/api/auth/login/route"
 
 declare global {
@@ -42,14 +44,14 @@ describe("/api/auth/login telemetry", () => {
   beforeEach(() => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://supabase.example.test")
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "anon-key")
-    globalThis.__hoAuthRateLimitStore = undefined
+    vi.stubEnv("AUTH_RATE_LIMIT_HMAC_SECRET", "test-only-hmac-secret-with-at-least-32-chars")
+    rpc.mockResolvedValue({ data: [{ allowed: true, retry_after_seconds: 60 }], error: null })
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
     vi.unstubAllGlobals()
-    globalThis.__hoAuthRateLimitStore = undefined
   })
 
   it("emits warn telemetry when provider rejects login with 4xx", async () => {
