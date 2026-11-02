@@ -2,11 +2,11 @@
 
 import React, { createContext, useContext, useEffect, useRef, useState, useMemo, type ReactNode } from 'react';
 import { supabase } from '@/lib/supabase';
-import type { Session as SupabaseSession, User as SupabaseUser } from '@supabase/supabase-js';
+import { createClient as createSupabaseClient, type User as SupabaseUser } from '@supabase/supabase-js';
 import { normalizePermissions, type CustomPermission } from '@/lib/access-control';
 import { fetchInternalApi } from '@/lib/internal-api';
 import { clearAuthenticatedServiceWorkerCaches, clearOperationalBrowserStorage } from '@/lib/client-signout';
-import { isInvalidRefreshTokenError } from '@/lib/auth-session-errors';
+import { isInvalidRefreshTokenError, isTerminalSessionError } from '@/lib/auth-session-errors';
 
 const SESSION_BACKUP_STORAGE_KEY = 'ho_auth_session_backup_v1';
 const USER_CACHE_STORAGE_KEY = 'ho_auth_user_cache_v1';
@@ -38,25 +38,6 @@ function readStoredSessionBackup(): StoredSessionBackup | null {
     };
   } catch {
     return null;
-  }
-}
-
-function persistStoredSessionBackup(session: SupabaseSession | null) {
-  if (typeof window === 'undefined') return;
-
-  const accessToken = String(session?.access_token ?? '').trim();
-  const refreshToken = String(session?.refresh_token ?? '').trim();
-  if (!accessToken || !refreshToken) return;
-
-  try {
-    window.localStorage.setItem(SESSION_BACKUP_STORAGE_KEY, JSON.stringify({
-      accessToken,
-      refreshToken,
-      expiresAt: Number.isFinite(session?.expires_at) ? Number(session?.expires_at) : null,
-      updatedAt: new Date().toISOString(),
-    } satisfies StoredSessionBackup));
-  } catch {
-    // Ignorar fallos de almacenamiento local para no bloquear el flujo auth.
   }
 }
 
@@ -135,6 +116,8 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let isMounted = true;
     let syncRunId = 0;
+    let authGeneration = 0;
+    let pendingLegacyUserId: string | null = null;
     const bootCachedUser = readCachedUser();
     if (bootCachedUser) {
       cachedUser.current = bootCachedUser;
@@ -144,10 +127,74 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
       u ? { uid: u.id, email: u.email ?? null, roleLevel: 1, firstName: null, assigned: null, customPermissions: [] } : null;
 
     const discardInvalidSession = async () => {
+      authGeneration += 1;
       clearStoredSessionBackup();
       clearCachedUser();
       cachedUser.current = null;
       await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+    };
+
+    const restoreLegacySession = async (storedBackup: StoredSessionBackup) => {
+      // A legacy token is never promoted while offline: it cannot be validated
+      // and must not unlock privileged operations merely from local storage.
+      if (!navigator.onLine) return null;
+      const restoreGeneration = authGeneration;
+
+      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+      if (!supabaseUrl || !supabaseAnonKey) return null;
+
+      const validator = createSupabaseClient(supabaseUrl, supabaseAnonKey, {
+        auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+      });
+
+      try {
+        const { data: restored, error: restoreError } = await validator.auth.setSession({
+          access_token: storedBackup.accessToken,
+          refresh_token: storedBackup.refreshToken,
+        });
+        if (restoreError || !restored.session) {
+          if (isTerminalSessionError(restoreError)) await discardInvalidSession();
+          return null;
+        }
+
+        if (!isMounted || restoreGeneration !== authGeneration) return null;
+
+        const { data: validated, error: validationError } = await validator.auth.getUser(restored.session.access_token);
+        if (validationError || !validated.user) {
+          if (isTerminalSessionError(validationError)) await discardInvalidSession();
+          return null;
+        }
+
+        if (!isMounted || restoreGeneration !== authGeneration) return null;
+
+        // A native session may have appeared while the legacy session was
+        // validated. Native storage always wins over legacy storage.
+        const { data: current } = await supabase.auth.getSession();
+        if (current.session?.user) {
+          clearStoredSessionBackup();
+          return current.session.user;
+        }
+
+        pendingLegacyUserId = validated.user.id;
+        const { data: promoted, error: promotionError } = await supabase.auth.setSession({
+          access_token: restored.session.access_token,
+          refresh_token: restored.session.refresh_token,
+        });
+        pendingLegacyUserId = null;
+        if (!isMounted || restoreGeneration !== authGeneration) return null;
+        if (promotionError || !promoted.session?.user) {
+          if (isTerminalSessionError(promotionError)) await discardInvalidSession();
+          return null;
+        }
+
+        clearStoredSessionBackup();
+        return promoted.session.user;
+      } catch (error) {
+        pendingLegacyUserId = null;
+        if (isTerminalSessionError(error)) await discardInvalidSession();
+        return null;
+      }
     };
 
     const hydrateProfile = async (authUser: SupabaseUser | null) => {
@@ -208,11 +255,11 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
           return null;
         }
         if (currentSession.session?.user) {
-          persistStoredSessionBackup(currentSession.session);
+          clearStoredSessionBackup();
           return currentSession.session.user;
         }
       } catch (error) {
-        if (isInvalidRefreshTokenError(error)) {
+        if (isTerminalSessionError(error)) {
           await discardInvalidSession();
           return null;
         }
@@ -221,45 +268,25 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
 
       const storedBackup = readStoredSessionBackup();
       if (storedBackup) {
-        try {
-          const { data: restoredSession, error: restoreError } = await supabase.auth.setSession({
-            access_token: storedBackup.accessToken,
-            refresh_token: storedBackup.refreshToken,
-          });
-
-          if (!restoreError && restoredSession.session?.user) {
-            persistStoredSessionBackup(restoredSession.session);
-            return restoredSession.session.user;
-          }
-          if (isInvalidRefreshTokenError(restoreError)) {
-            await discardInvalidSession();
-            return null;
-          }
-        } catch (error) {
-          if (isInvalidRefreshTokenError(error)) {
-            await discardInvalidSession();
-            return null;
-          }
-          // Si falla la restauracion local, intentamos refresh explicito abajo.
-        }
+        const restoredUser = await restoreLegacySession(storedBackup);
+        if (restoredUser) return restoredUser;
       }
 
       try {
         const { data: refreshedSession, error: refreshError } = await supabase.auth.refreshSession();
-        if (isInvalidRefreshTokenError(refreshError)) {
+        if (isTerminalSessionError(refreshError)) {
           await discardInvalidSession();
           return null;
         }
-        if (refreshedSession.session) {
-          persistStoredSessionBackup(refreshedSession.session);
-        }
+        if (refreshedSession.session) clearStoredSessionBackup();
         return refreshedSession.session?.user ?? null;
       } catch (error) {
-        if (isInvalidRefreshTokenError(error)) {
+        if (isTerminalSessionError(error)) {
           await discardInvalidSession();
           return null;
         }
-        clearStoredSessionBackup();
+        // Keep a legacy backup after transient/native-storage failures. It is
+        // never promoted offline and can be validated on a later online retry.
         return null;
       }
     };
@@ -284,6 +311,7 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
         void clearAuthenticatedServiceWorkerCaches();
         clearOperationalBrowserStorage(window.localStorage);
         clearOperationalBrowserStorage(window.sessionStorage);
+        clearStoredSessionBackup();
         clearCachedUser();
         cachedUser.current = null;
       }
@@ -326,8 +354,12 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
     };
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      const eventUserId = String(session?.user?.id ?? '').trim();
+      if (event === 'SIGNED_OUT' || (pendingLegacyUserId !== null && eventUserId !== pendingLegacyUserId)) {
+        authGeneration += 1;
+      }
       if (session) {
-        persistStoredSessionBackup(session);
+        clearStoredSessionBackup();
       } else if (event === 'SIGNED_OUT') {
         void clearAuthenticatedServiceWorkerCaches();
         clearStoredSessionBackup();
@@ -345,7 +377,7 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
       void supabase.auth.getSession().then(async ({ data: { session }, error }) => {
         if (error && isMounted) setUserError(error);
         if (session?.user) {
-          persistStoredSessionBackup(session);
+          clearStoredSessionBackup();
           return;
         }
         await syncSessionUser(null);
@@ -362,7 +394,7 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
     void supabase.auth.getSession().then(async ({ data: { session }, error }) => {
       if (error && isMounted) setUserError(error);
       if (session) {
-        persistStoredSessionBackup(session);
+        clearStoredSessionBackup();
       }
       await syncSessionUser(session?.user ?? null);
     }).catch(async (error) => {
