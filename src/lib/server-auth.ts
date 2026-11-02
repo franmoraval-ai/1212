@@ -1,6 +1,6 @@
 import { createClient as createSupabaseClient, type SupabaseClient } from "@supabase/supabase-js"
 import { createClient as createSessionClient } from "@/lib/supabase-server"
-import { hasPermission, normalizePermissions, type CustomPermission } from "@/lib/access-control"
+import { canClientPortalAccessApiPath, hasPermission, isClientPortalMode, normalizePermissions, type CustomPermission } from "@/lib/access-control"
 import { selectUserByNormalizedEmail } from "@/lib/users-email"
 
 type AdminClientResult = {
@@ -129,9 +129,7 @@ export async function getAuthenticatedActor(request?: Request): Promise<{
     return { admin, actor: null, error: "Usuario inactivo.", status: 403 }
   }
 
-  return {
-    admin,
-    actor: {
+  const actor: AuthenticatedActor = {
       uid: identity.uid,
       userId: String(profile?.id ?? "").trim() || identity.uid,
       email: identity.email,
@@ -140,7 +138,18 @@ export async function getAuthenticatedActor(request?: Request): Promise<{
       assigned: (profile?.assigned as string | null | undefined) ?? null,
       roleLevel: Number(profile?.role_level ?? 1),
       customPermissions: normalizePermissions(profile?.custom_permissions),
-    },
+  }
+
+  if (request && isClientPortalMode(actor.customPermissions)) {
+    const pathname = new URL(request.url).pathname
+    if (!canClientPortalAccessApiPath(pathname)) {
+      return { admin, actor: null, error: "Este usuario solo puede acceder al portal de clientes.", status: 403 }
+    }
+  }
+
+  return {
+    admin,
+    actor,
     error: null,
     status: 200,
   }

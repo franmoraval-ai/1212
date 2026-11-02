@@ -36,6 +36,11 @@ function isDuplicateLikeError(message: string) {
   return normalized.includes("duplicate key value") || normalized.includes("already exists")
 }
 
+function isForeignKeyConstraintError(error: { code?: string | null; message?: string | null }) {
+  const message = String(error.message ?? "").toLowerCase()
+  return String(error.code ?? "") === "23503" || message.includes("foreign key constraint")
+}
+
 function isL3(actor: { roleLevel?: number | null }) {
   return Number(actor.roleLevel ?? 0) === 3
 }
@@ -250,6 +255,32 @@ export async function DELETE(request: Request) {
       .eq("id", id)
 
     if (deleteError) {
+      if (isForeignKeyConstraintError(deleteError)) {
+        if (!isDirector(actor)) {
+          return NextResponse.json({
+            error: "El puesto tiene historial y solo L4 puede archivarlo.",
+          }, { status: 409 })
+        }
+
+        const { error: archiveError } = await admin
+          .from("operation_catalog")
+          .update({ is_active: false })
+          .eq("id", id)
+
+        if (archiveError) {
+          return NextResponse.json({ error: "No se pudo archivar el puesto operativo." }, { status: 500 })
+        }
+
+        await writeAuditEvent(admin, actor, {
+          action: "operations.catalog.archived",
+          resourceType: "operation_catalog",
+          resourceId: id,
+          metadata: { reason: "historical_reference" },
+        }, request)
+
+        return NextResponse.json({ ok: true, disposition: "archived" })
+      }
+
       return NextResponse.json({ error: String(deleteError.message ?? "No se pudo eliminar el puesto operativo.") }, { status: 500 })
     }
 
@@ -259,7 +290,7 @@ export async function DELETE(request: Request) {
       resourceId: id,
     }, request)
 
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, disposition: "deleted" })
   } catch {
     return NextResponse.json({ error: "Error inesperado eliminando puesto operativo." }, { status: 500 })
   }

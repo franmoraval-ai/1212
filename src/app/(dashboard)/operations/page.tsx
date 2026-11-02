@@ -16,6 +16,7 @@ import { toSnakeCaseKeys, nowIso } from "@/lib/supabase-db"
 import { useToast } from "@/hooks/use-toast"
 import { fetchInternalApi } from "@/lib/internal-api"
 import { Building2, Cpu, Loader2, Pencil, Plus, RadioTower, ShieldCheck, Trash2, UserRound, Users, X } from "lucide-react"
+import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog"
 
 type OperationCatalogRow = {
   id: string
@@ -53,12 +54,14 @@ type OperationCatalogMutationResult = {
   ok: boolean
   status: number
   error?: string
+  disposition?: "deleted" | "archived"
 }
 
 export default function OperationsPage() {
   const { supabase, user } = useSupabase()
   const { isUserLoading } = useUser()
   const { toast } = useToast()
+  const canManageCatalog = Number(user?.roleLevel ?? 0) >= 3
   const isDirectorUser = Number(user?.roleLevel ?? 0) >= 4
   const [editingId, setEditingId] = useState<string | null>(null)
   const [appendOperationName, setAppendOperationName] = useState<string | null>(null)
@@ -80,6 +83,8 @@ export default function OperationsPage() {
   const [profileNotes, setProfileNotes] = useState("")
   const [profileSaving, setProfileSaving] = useState(false)
   const [profileError, setProfileError] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<OperationCatalogRow | null>(null)
+  const [isDeleting, setIsDeleting] = useState(false)
 
   const [formData, setFormData] = useState({
     operationName: "",
@@ -150,11 +155,12 @@ export default function OperationsPage() {
         method,
         body: JSON.stringify(body),
       })
-      const result = (await response.json().catch(() => ({}))) as { error?: string }
+      const result = (await response.json().catch(() => ({}))) as { error?: string; disposition?: "deleted" | "archived" }
       return {
         ok: response.ok,
         status: response.status,
         error: response.ok ? undefined : String(result.error ?? "No se pudo guardar el catálogo operativo."),
+        disposition: response.ok ? result.disposition : undefined,
       }
     } catch {
       return {
@@ -364,17 +370,26 @@ export default function OperationsPage() {
   }
 
   const handleDelete = async (id: string) => {
-    const result = await mutateOperationCatalog("DELETE", { id })
-    if (!result.ok) {
-      toast({ title: "Error", description: result.error, variant: "destructive" })
-      return
-    }
+    if (isDeleting) return
+    setIsDeleting(true)
+    try {
+      const result = await mutateOperationCatalog("DELETE", { id })
+      if (!result.ok) {
+        toast({ title: "No se pudo retirar", description: result.error, variant: "destructive" })
+        return
+      }
 
-    toast({
-      title: "Eliminado",
-      description: "Puesto eliminado del centro operativo.",
-    })
-    void reload(false)
+      toast(result.disposition === "archived" ? {
+        title: "Puesto archivado",
+        description: "Se desactivó y se conservó su historial de supervisión.",
+      } : {
+        title: "Puesto eliminado",
+        description: "El puesto sin historial se eliminó del centro operativo.",
+      })
+      void reload(false)
+    } finally {
+      setIsDeleting(false)
+    }
   }
 
   const handleOpenAuthorizations = useCallback(async (item: OperationCatalogRow) => {
@@ -503,6 +518,17 @@ export default function OperationsPage() {
 
   return (
     <div className="p-4 md:p-10 space-y-8 max-w-7xl mx-auto animate-in fade-in duration-500">
+      <ConfirmDeleteDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        title="¿Retirar este puesto?"
+        description={deleteTarget
+          ? `${String(deleteTarget.operationName ?? "")} · ${String(deleteTarget.clientName ?? "")}. ${isDirectorUser ? "Si tiene historial, se archivará para conservar las boletas; si no tiene historial, se eliminará definitivamente." : "Solo se eliminará si no tiene historial. Los puestos con boletas deben ser archivados por L4."}`
+          : "Confirme la acción."}
+        onConfirm={async () => { if (deleteTarget) await handleDelete(deleteTarget.id) }}
+        isLoading={isDeleting}
+      />
+
       <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
         <div className="space-y-1">
           <h1 className="text-3xl md:text-4xl font-black tracking-tighter uppercase text-white italic">PUESTOS OPERATIVOS</h1>
@@ -735,23 +761,29 @@ export default function OperationsPage() {
                                               </Button>
                                             </>
                                           ) : null}
-                                          <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className="h-8 w-8 text-white/40 hover:text-primary mr-1"
-                                            onClick={() => handleStartEdit(item)}
-                                            title="Editar"
-                                          >
-                                            <Pencil className="w-4 h-4" />
-                                          </Button>
-                                          <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className="h-8 w-8 text-white/40 hover:text-red-400"
-                                            onClick={() => handleDelete(item.id)}
-                                          >
-                                            <Trash2 className="w-4 h-4" />
-                                          </Button>
+                                          {canManageCatalog ? (
+                                            <>
+                                              <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="h-8 w-8 text-white/40 hover:text-primary mr-1"
+                                                onClick={() => handleStartEdit(item)}
+                                                title="Editar"
+                                              >
+                                                <Pencil className="w-4 h-4" />
+                                              </Button>
+                                              <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="h-8 w-8 text-white/40 hover:text-red-400"
+                                                onClick={() => setDeleteTarget(item)}
+                                                title="Retirar puesto"
+                                                aria-label={`Retirar puesto ${String(item.clientName ?? "")}`}
+                                              >
+                                                <Trash2 className="w-4 h-4" />
+                                              </Button>
+                                            </>
+                                          ) : null}
                                         </td>
                                       </tr>
                                     )

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import { useUser } from "@/supabase"
-import { canAccessRouteByPermission, isRestrictedMode } from "@/lib/access-control"
+import { canAccessRouteByPermission, isClientPortalMode, isRestrictedMode } from "@/lib/access-control"
 import { getDefaultDashboardRoute } from "@/lib/default-dashboard-route"
 
 const routeMinLevel: Array<{ prefix: string; level: number }> = [
@@ -34,6 +34,23 @@ export function DashboardAuthWrapper({ children }: { children: React.ReactNode }
   const pathname = usePathname()
   const [hadUser, setHadUser] = useState(false)
 
+  let redirectTarget: string | null = null
+  if (user) {
+    const defaultRoute = getDefaultDashboardRoute(user)
+    const isClientPortalUser = isClientPortalMode(user.customPermissions)
+    const isClientPortalRoute = pathname.startsWith("/client-portal")
+
+    if (isClientPortalRoute && !isClientPortalUser) {
+      redirectTarget = defaultRoute
+    } else if (isClientPortalUser && !isClientPortalRoute) {
+      redirectTarget = "/client-portal"
+    } else if (isRestrictedMode(user.customPermissions) && !canAccessRouteByPermission(pathname, user.customPermissions)) {
+      redirectTarget = defaultRoute
+    } else if (!isRestrictedMode(user.customPermissions) && (user.roleLevel ?? 1) < getRequiredLevel(pathname)) {
+      redirectTarget = defaultRoute
+    }
+  }
+
   // Track first successful user load — only transitions false→true.
   // Calling setState during render is the React-sanctioned pattern for
   // derived state from props (replaces the former ref read during render).
@@ -52,23 +69,10 @@ export function DashboardAuthWrapper({ children }: { children: React.ReactNode }
       return
     }
 
-    if (!isUserLoading && user) {
-      const defaultRoute = getDefaultDashboardRoute(user)
-
-      if (isRestrictedMode(user.customPermissions)) {
-        if (!canAccessRouteByPermission(pathname, user.customPermissions)) {
-          router.replace(defaultRoute)
-        }
-        return
-      }
-
-      const minLevel = getRequiredLevel(pathname)
-      if ((user.roleLevel ?? 1) < minLevel) {
-        router.replace(defaultRoute)
-        return
-      }
+    if (!isUserLoading && user && redirectTarget) {
+      router.replace(redirectTarget)
     }
-  }, [isUserLoading, user, router, pathname])
+  }, [isUserLoading, user, router, redirectTarget])
 
   // Only show the full-screen spinner during initial bootstrap.
   // Once a user has been confirmed, keep children mounted during
@@ -81,6 +85,14 @@ export function DashboardAuthWrapper({ children }: { children: React.ReactNode }
           <div className="w-10 h-10 border-2 border-primary border-t-transparent rounded-full animate-spin" />
           <span className="text-[10px] font-black text-primary uppercase tracking-widest">Verificando credenciales...</span>
         </div>
+      </div>
+    )
+  }
+
+  if (user && redirectTarget) {
+    return (
+      <div className="min-h-screen bg-[#030303] flex items-center justify-center">
+        <div className="w-10 h-10 border-2 border-primary border-t-transparent rounded-full animate-spin" />
       </div>
     )
   }

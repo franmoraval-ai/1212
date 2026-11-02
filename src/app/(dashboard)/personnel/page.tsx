@@ -103,6 +103,7 @@ type AttendanceSummaryResponse = {
 const OPS_LIMITED_PROFILE = ["restricted_access", "personnel_view", "personnel_create", "supervision_grouped_view", "rounds_access"] as const
 const DATA_MANAGER_PROFILE = ["restricted_access", "personnel_view", "supervision_grouped_view", "rounds_access", "data_ops_manage"] as const
 const OPERATIONS_MANAGER_PROFILE = ["restricted_access", "rounds_access", "operation_catalog_manage"] as const
+const CLIENT_PORTAL_PROFILE = ["restricted_access", "client_portal_access"] as const
 const MANAGER_NONE_VALUE = "__none__"
 
 function formatHoursValue(hours: number) {
@@ -628,6 +629,7 @@ export default function PersonnelPage() {
   }
 
   const handleAddPersonnel = async () => {
+    const isClientPortalDraft = formData.accessProfile === "CLIENT_PORTAL"
     if (!canCreateUsers) {
       toast({ title: "Sin permisos", description: "No tiene permiso para incorporar oficiales.", variant: "destructive" })
       return
@@ -653,8 +655,14 @@ export default function PersonnelPage() {
       toast({ title: "Sin permisos", description: "Solo nivel 4 puede asignar perfiles especiales.", variant: "destructive" })
       return
     }
-    if (parseInt(formData.role_level, 10) === 1 && (!selectedOperation || !selectedPost)) {
-      toast({ title: "Datos incompletos", description: "Para L1 seleccione una base operativa inicial del Centro Operativo.", variant: "destructive" })
+    if ((isClientPortalDraft || parseInt(formData.role_level, 10) === 1) && (!selectedOperation || (!isClientPortalDraft && !selectedPost))) {
+      toast({
+        title: "Datos incompletos",
+        description: isClientPortalDraft
+          ? "Seleccione la operación visible para el cliente."
+          : "Para L1 seleccione una base operativa inicial del Centro Operativo.",
+        variant: "destructive",
+      })
       return
     }
 
@@ -664,11 +672,12 @@ export default function PersonnelPage() {
         name: formData.name,
         email: formData.email,
         temporaryPassword: formData.temporaryPassword,
-        role_level: parseInt(formData.role_level, 10),
+        role_level: isClientPortalDraft ? 0 : parseInt(formData.role_level, 10),
         status: formData.status,
-        assigned: parseInt(formData.role_level, 10) === 1 ? `${selectedOperation} | ${selectedPost}` : formData.assigned,
-        shiftPin: formData.shiftPin,
-        shiftNfcCode: formData.shiftNfcCode,
+        assigned: parseInt(formData.role_level, 10) === 1 && !isClientPortalDraft ? `${selectedOperation} | ${selectedPost}` : formData.assigned,
+        shiftPin: isClientPortalDraft ? "" : formData.shiftPin,
+        shiftNfcCode: isClientPortalDraft ? "" : formData.shiftNfcCode,
+        clientOperationName: isClientPortalDraft ? selectedOperation : undefined,
         customPermissions:
           formData.accessProfile === "OPS_LIMITED"
             ? [...OPS_LIMITED_PROFILE]
@@ -676,6 +685,8 @@ export default function PersonnelPage() {
               ? [...DATA_MANAGER_PROFILE]
               : formData.accessProfile === "OPERATIONS_MANAGER"
                 ? [...OPERATIONS_MANAGER_PROFILE]
+                : formData.accessProfile === "CLIENT_PORTAL"
+                  ? [...CLIENT_PORTAL_PROFILE]
               : [],
               personnelRegistryId: selectedPersonnelRegistryId || undefined,
       }),
@@ -1099,8 +1110,11 @@ export default function PersonnelPage() {
   if (isUserLoading) return null
 
   const isCreateStepOneValid = Boolean(formData.name.trim() && formData.email.trim() && formData.temporaryPassword.trim())
-  const isL1Draft = formData.role_level === "1"
-  const draftRoleLabel = formData.role_level === "1"
+  const isClientPortalDraft = formData.accessProfile === "CLIENT_PORTAL"
+  const isL1Draft = formData.role_level === "1" || isClientPortalDraft
+  const draftRoleLabel = isClientPortalDraft
+    ? "Cliente externo"
+    : formData.role_level === "1"
     ? "L1 Oficial Operativo"
     : formData.role_level === "2"
       ? "L2 Supervisor"
@@ -1514,6 +1528,7 @@ export default function PersonnelPage() {
                         {canManageUsers && <SelectItem value="OPS_LIMITED">Operador: incorporar oficiales + revisiones agrupadas + rondas</SelectItem>}
                         {canManageUsers && <SelectItem value="DATA_MANAGER">Encargado de datos: centro de datos + historial + descargas</SelectItem>}
                         {canManageUsers && <SelectItem value="OPERATIONS_MANAGER">Encargado de puestos: administrar catálogo operativo</SelectItem>}
+                        {canManageUsers && <SelectItem value="CLIENT_PORTAL">Cliente externo: panel de solo lectura por operación</SelectItem>}
                       </SelectContent>
                     </Select>
                   </div>
@@ -1526,16 +1541,16 @@ export default function PersonnelPage() {
                     <p><span className="text-white/45">Nombre:</span> {formData.name || "Sin definir"}</p>
                     <p><span className="text-white/45">Correo:</span> {formData.email || "Sin definir"}</p>
                     <p><span className="text-white/45">Nivel:</span> {draftRoleLabel}</p>
-                    {isL1Draft ? (
+                      {isL1Draft ? (
                       <>
-                          <p><span className="text-white/45">Operación base:</span> {selectedOperation || "Sin definir"}</p>
-                          <p><span className="text-white/45">Puesto base:</span> {selectedPost || "Sin definir"}</p>
+                        <p><span className="text-white/45">{isClientPortalDraft ? "Operación visible" : "Operación base"}:</span> {selectedOperation || "Sin definir"}</p>
+                        {!isClientPortalDraft ? <p><span className="text-white/45">Puesto base:</span> {selectedPost || "Sin definir"}</p> : null}
                       </>
                     ) : (
                       <p><span className="text-white/45">Asignado:</span> {formData.assigned || "Sin definir"}</p>
                     )}
                   </div>
-                    {isL1Draft ? (
+                    {isL1Draft && !isClientPortalDraft ? (
                       <p className="text-[10px] uppercase tracking-wider text-cyan-200/80 leading-5">
                         Esta base inicial mantiene compatibilidad. La autorización real por puesto se administra en Centro Operativo.
                       </p>
@@ -1543,9 +1558,11 @@ export default function PersonnelPage() {
                 </div>
               ) : null}
               {createStep === 2 && isL1Draft ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className={isClientPortalDraft ? "grid grid-cols-1 gap-4" : "grid grid-cols-1 sm:grid-cols-2 gap-4"}>
                   <div className="grid gap-2">
-                      <Label className="text-[10px] uppercase font-black text-primary">Operación base</Label>
+                    <Label className="text-[10px] uppercase font-black text-primary">
+                      {isClientPortalDraft ? "Operación visible" : "Operación base"}
+                    </Label>
                     <Select value={selectedOperation} onValueChange={(value) => { setSelectedOperation(value); setSelectedPost("") }}>
                       <SelectTrigger className="bg-white/5 border-white/10 h-11"><SelectValue placeholder="Seleccionar operación" /></SelectTrigger>
                       <SelectContent>
@@ -1555,7 +1572,7 @@ export default function PersonnelPage() {
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="grid gap-2">
+                  {!isClientPortalDraft ? <div className="grid gap-2">
                     <Label className="text-[10px] uppercase font-black text-primary">Puesto base</Label>
                     <Select value={selectedPost} onValueChange={setSelectedPost} disabled={!selectedOperation}>
                       <SelectTrigger className="bg-white/5 border-white/10 h-11"><SelectValue placeholder="Seleccionar puesto" /></SelectTrigger>
@@ -1565,9 +1582,11 @@ export default function PersonnelPage() {
                         ))}
                       </SelectContent>
                     </Select>
-                  </div>
+                  </div> : null}
                   <p className="sm:col-span-2 rounded border border-white/10 bg-white/[0.03] px-3 py-2 text-[10px] uppercase tracking-wider text-white/55 leading-5">
-                    Seleccione la base operativa inicial del oficial. Después podrá autorizarlo en uno o varios puestos desde Centro Operativo.
+                    {isClientPortalDraft
+                      ? "El cliente podrá consultar todos los puestos activos de esta operación, sin acceso a módulos internos."
+                      : "Seleccione la base operativa inicial del oficial. Después podrá autorizarlo en uno o varios puestos desde Centro Operativo."}
                   </p>
                 </div>
               ) : null}
@@ -1577,7 +1596,7 @@ export default function PersonnelPage() {
                   <Input value={formData.assigned} onChange={e => setFormData({...formData, assigned: e.target.value})} className="bg-white/5 border-white/10 h-11" placeholder="Operación, puesto o alcance" />
                 </div>
               ) : null}
-              {createStep === 2 ? (
+              {createStep === 2 && !isClientPortalDraft ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="grid gap-2">
                     <Label className="text-[10px] uppercase font-black text-primary">PIN relevo</Label>
