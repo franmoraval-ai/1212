@@ -6,6 +6,7 @@ import type { Session as SupabaseSession, User as SupabaseUser } from '@supabase
 import { normalizePermissions, type CustomPermission } from '@/lib/access-control';
 import { fetchInternalApi } from '@/lib/internal-api';
 import { clearOperationalBrowserStorage } from '@/lib/client-signout';
+import { isInvalidRefreshTokenError } from '@/lib/auth-session-errors';
 
 const SESSION_BACKUP_STORAGE_KEY = 'ho_auth_session_backup_v1';
 const USER_CACHE_STORAGE_KEY = 'ho_auth_user_cache_v1';
@@ -142,6 +143,13 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
     const mapAuthUser = (u: SupabaseUser | null): AppUser | null =>
       u ? { uid: u.id, email: u.email ?? null, roleLevel: 1, firstName: null, assigned: null, customPermissions: [] } : null;
 
+    const discardInvalidSession = async () => {
+      clearStoredSessionBackup();
+      clearCachedUser();
+      cachedUser.current = null;
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+    };
+
     const hydrateProfile = async (authUser: SupabaseUser | null) => {
       const mapped = mapAuthUser(authUser);
       if (!mapped) {
@@ -194,12 +202,20 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
 
     const recoverSessionUser = async () => {
       try {
-        const { data: currentSession } = await supabase.auth.getSession();
+        const { data: currentSession, error: currentSessionError } = await supabase.auth.getSession();
+        if (isInvalidRefreshTokenError(currentSessionError)) {
+          await discardInvalidSession();
+          return null;
+        }
         if (currentSession.session?.user) {
           persistStoredSessionBackup(currentSession.session);
           return currentSession.session.user;
         }
-      } catch {
+      } catch (error) {
+        if (isInvalidRefreshTokenError(error)) {
+          await discardInvalidSession();
+          return null;
+        }
         // Continuar al refresh explicito si la lectura actual de sesion falla.
       }
 
@@ -215,18 +231,34 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
             persistStoredSessionBackup(restoredSession.session);
             return restoredSession.session.user;
           }
-        } catch {
+          if (isInvalidRefreshTokenError(restoreError)) {
+            await discardInvalidSession();
+            return null;
+          }
+        } catch (error) {
+          if (isInvalidRefreshTokenError(error)) {
+            await discardInvalidSession();
+            return null;
+          }
           // Si falla la restauracion local, intentamos refresh explicito abajo.
         }
       }
 
       try {
-        const { data: refreshedSession } = await supabase.auth.refreshSession();
+        const { data: refreshedSession, error: refreshError } = await supabase.auth.refreshSession();
+        if (isInvalidRefreshTokenError(refreshError)) {
+          await discardInvalidSession();
+          return null;
+        }
         if (refreshedSession.session) {
           persistStoredSessionBackup(refreshedSession.session);
         }
         return refreshedSession.session?.user ?? null;
-      } catch {
+      } catch (error) {
+        if (isInvalidRefreshTokenError(error)) {
+          await discardInvalidSession();
+          return null;
+        }
         clearStoredSessionBackup();
         return null;
       }
@@ -315,8 +347,11 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
           return;
         }
         await syncSessionUser(null);
-      }).catch(() => {
-        // Offline during visibility change — keep current state.
+      }).catch((error) => {
+        if (isInvalidRefreshTokenError(error)) {
+          void discardInvalidSession().then(() => syncSessionUser(null));
+        }
+        // Offline during visibility change keeps the current state.
       });
     };
 
@@ -328,9 +363,12 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
         persistStoredSessionBackup(session);
       }
       await syncSessionUser(session?.user ?? null);
-    }).catch(async () => {
+    }).catch(async (error) => {
       // getSession itself failed (offline or corrupted storage)
       // If we have a cached user, keep it; otherwise syncSessionUser(null) handles fallback.
+      if (isInvalidRefreshTokenError(error)) {
+        await discardInvalidSession();
+      }
       if (isMounted) {
         await syncSessionUser(null);
       }
