@@ -29,6 +29,7 @@ function validateTarget(value) {
   let target
   try { target = new URL(value) } catch { abort("DATABASE_URL is invalid") }
   if (!["postgres:", "postgresql:"].includes(target.protocol) || target.hostname !== "127.0.0.1" || target.port !== "55432") abort("only 127.0.0.1:55432 PostgreSQL is allowed")
+  if (target.search || target.hash) abort("DATABASE_URL query parameters and fragments are not allowed")
   const database = target.pathname.slice(1)
   if (!/^test_[a-z0-9_]+$/i.test(database)) abort("database must be a dedicated test_* database")
   return { target, database }

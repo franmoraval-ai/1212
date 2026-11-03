@@ -49,12 +49,18 @@ begin
     'users',
     'operation_catalog',
     'supervisions',
+    'management_audits',
+    'alerts',
+    'visitors',
     'round_reports',
     'attendance_logs',
     'incidents',
     'internal_notes',
     'rounds',
-    'weapons'
+    'weapons',
+    'weapon_control_logs',
+    'round_sessions',
+    'round_checkpoint_events'
   ]
   loop
     if to_regclass('public.' || table_name) is not null then

@@ -15,6 +15,8 @@ export type WhatsappDeliveryStatus = {
   error: string | null
 }
 
+export const WHATSAPP_ACTION_DELIVERY_STATUSES = ["sent", "delivered", "read"] as const
+
 export type WhatsappActionUser = Record<string, unknown> & { id?: unknown }
 
 export function getWhatsappActionContext(action: Pick<WhatsappButtonAction, "entityType" | "entityId">) {

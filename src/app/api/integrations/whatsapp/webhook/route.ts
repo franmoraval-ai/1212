@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto"
 import { NextResponse } from "next/server"
 import { getAdminClient } from "@/lib/server-auth"
-import { extractWhatsappButtonActions, extractWhatsappDeliveryStatuses, getWhatsappActionContext, selectWhatsappActionUser, verifyWhatsappWebhookSignature, type WhatsappButtonAction, type WhatsappDeliveryStatus } from "@/lib/whatsapp-webhook"
+import { extractWhatsappButtonActions, extractWhatsappDeliveryStatuses, getWhatsappActionContext, selectWhatsappActionUser, verifyWhatsappWebhookSignature, WHATSAPP_ACTION_DELIVERY_STATUSES, type WhatsappButtonAction, type WhatsappDeliveryStatus } from "@/lib/whatsapp-webhook"
 
 function safeEqual(left: string, right: string) {
   const leftBuffer = Buffer.from(left)
@@ -70,7 +70,7 @@ async function processAction(admin: NonNullable<ReturnType<typeof getAdminClient
       .from("whatsapp_outbound_messages")
       .select("to_user_id")
       .eq("context", getWhatsappActionContext(action))
-      .eq("status", "sent")
+      .in("status", [...WHATSAPP_ACTION_DELIVERY_STATUSES])
       .in("to_user_id", candidateIds)
 
     if (deliveryError) {

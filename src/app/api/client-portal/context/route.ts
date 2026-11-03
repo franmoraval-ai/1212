@@ -122,6 +122,34 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: range.error ?? "Rango de fechas inválido." }, { status: 400 })
   }
   const { operationName, catalogIds, postNames } = scopeResult.scope
+  const { data: matchingCatalogRows, error: matchingCatalogError } = await admin
+    .from("operation_catalog")
+    .select("client_name,operation_name")
+    .in("client_name", postNames)
+    .eq("is_active", true)
+    .limit(1000)
+
+  if (matchingCatalogError) {
+    return NextResponse.json({ error: "No se pudo validar el alcance exclusivo de los puestos." }, { status: 500 })
+  }
+  if ((matchingCatalogRows ?? []).length >= 1000) {
+    return NextResponse.json({ error: "No se pudo validar el alcance exclusivo de los puestos." }, { status: 500 })
+  }
+
+  const normalizedOperationName = operationName.trim().toLowerCase()
+  const sharedPostNames = new Set(
+    (matchingCatalogRows ?? [])
+      .filter((row) => String(row.operation_name ?? "").trim().toLowerCase() !== normalizedOperationName)
+      .map((row) => String(row.client_name ?? "").trim())
+      .filter(Boolean)
+  )
+
+  if (sharedPostNames.size > 0) {
+    return NextResponse.json(
+      { error: "La operación comparte nombres de puesto con otra operación y no se puede separar el historial con seguridad." },
+      { status: 409 }
+    )
+  }
 
   const [supervisionsResult, roundsResult, attendanceResult] = await Promise.all([
     admin

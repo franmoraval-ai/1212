@@ -38,6 +38,26 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Start isolated PostgreSQL for migration tests
+        run: |
+          POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+          echo "POSTGRES_PASSWORD=$POSTGRES_PASSWORD" >> "$GITHUB_ENV"
+          docker run --detach \
+            --name 1212-idempotency-pg \
+            --publish 127.0.0.1:55432:5432 \
+            --env POSTGRES_USER=supabase_admin \
+            --env POSTGRES_PASSWORD \
+            --env POSTGRES_DB=postgres \
+            public.ecr.aws/supabase/postgres:17.6.1.166
+          for attempt in $(seq 1 60); do
+            if docker exec 1212-idempotency-pg pg_isready -h 127.0.0.1 -U supabase_admin -d postgres >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Isolated migration-test PostgreSQL did not become ready."
+          exit 1
+
       - name: Test
         run: npm run test
 

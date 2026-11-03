@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { getAuthenticatedActor, isDirector } from "@/lib/server-auth"
+import { WHATSAPP_ACTION_DELIVERY_STATUSES } from "@/lib/whatsapp-webhook"
 
 const AREA_TYPES = {
   incidents: "incident",
@@ -44,7 +45,7 @@ export async function GET(request: Request) {
       .from("whatsapp_outbound_messages")
       .select("context")
       .eq("to_user_id", actor.userId)
-      .eq("status", "sent")
+      .in("status", [...WHATSAPP_ACTION_DELIVERY_STATUSES])
       .order("created_at", { ascending: false })
       .limit(1000)
 

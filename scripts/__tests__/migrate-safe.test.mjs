@@ -132,3 +132,21 @@ it("rejects a remote target before constructing pg.Client", async () => {
   })).rejects.toThrow("only 127.0.0.1:55432 PostgreSQL is allowed")
   expect(clientConstructions).toBe(0)
 })
+
+it("rejects connection-string overrides before constructing pg.Client", async () => {
+  for (const databaseUrl of [
+    "postgresql://127.0.0.1:55432/test_remote?host=remote.invalid&port=5432",
+    "postgresql://127.0.0.1:55432/test_remote#remote.invalid",
+  ]) {
+    let clientConstructions = 0
+    await expect(runMigration({
+      argv: ["status", "scripts/migration-fixtures/valid"],
+      env: { DATABASE_URL: databaseUrl },
+      createClient: () => {
+        clientConstructions += 1
+        throw new Error("must not construct client")
+      },
+    })).rejects.toThrow("DATABASE_URL query parameters and fragments are not allowed")
+    expect(clientConstructions).toBe(0)
+  }
+})

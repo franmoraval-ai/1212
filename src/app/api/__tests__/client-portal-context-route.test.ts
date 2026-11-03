@@ -16,12 +16,17 @@ vi.mock("@/lib/client-portal", () => ({
 import { GET } from "@/app/api/client-portal/context/route"
 
 function createQuery(data: unknown[]) {
-  const state = { inColumn: "", inValues: [] as string[], fromValue: "", toExclusiveValue: "" }
+  const state = { inColumn: "", inValues: [] as string[], fromValue: "", toExclusiveValue: "", eqColumn: "", eqValue: "" }
   const builder = {
     select() { return builder },
     in(column: string, values: string[]) {
       state.inColumn = column
       state.inValues = values
+      return builder
+    },
+    eq(column: string, value: string) {
+      state.eqColumn = column
+      state.eqValue = value
       return builder
     },
     gte(_column: string, value: string) {
@@ -53,7 +58,11 @@ describe("/api/client-portal/context", () => {
     const attendance = createQuery([
       { id: "a-1", station_post_name: "Puesto Norte", check_in_at: "2026-09-30T08:00:00Z", check_out_at: "2026-09-30T16:00:00Z" },
     ])
-    const queries = { supervisions, round_reports: rounds, attendance_logs: attendance }
+    const operationCatalog = createQuery([
+      { client_name: "Puesto Norte", operation_name: "OPERACION ACME" },
+      { client_name: "Puesto Sur", operation_name: "OPERACION ACME" },
+    ])
+    const queries = { supervisions, round_reports: rounds, attendance_logs: attendance, operation_catalog: operationCatalog }
     const admin = {
       from(table: keyof typeof queries) {
         return queries[table].builder
@@ -83,6 +92,7 @@ describe("/api/client-portal/context", () => {
     expect(supervisions.state).toMatchObject({ inColumn: "operation_catalog_id", inValues: ["catalog-north", "catalog-south"] })
     expect(rounds.state).toMatchObject({ inColumn: "post_name", inValues: ["Puesto Norte", "Puesto Sur"] })
     expect(attendance.state).toMatchObject({ inColumn: "station_post_name", inValues: ["Puesto Norte", "Puesto Sur"] })
+    expect(operationCatalog.state).toMatchObject({ inColumn: "client_name", inValues: ["Puesto Norte", "Puesto Sur"], eqColumn: "is_active", eqValue: true })
     expect(supervisions.state.fromValue).toMatch(/T00:00:00-06:00$/)
     expect(supervisions.state.toExclusiveValue).toMatch(/T00:00:00-06:00$/)
     expect(body).toMatchObject({
@@ -104,7 +114,8 @@ describe("/api/client-portal/context", () => {
     const supervisions = createQuery([])
     const rounds = createQuery([])
     const attendance = createQuery([])
-    const queries = { supervisions, round_reports: rounds, attendance_logs: attendance }
+    const operationCatalog = createQuery([{ client_name: "Puesto Norte", operation_name: "OPERACION ACME" }])
+    const queries = { supervisions, round_reports: rounds, attendance_logs: attendance, operation_catalog: operationCatalog }
 
     getAuthenticatedActorMock.mockResolvedValue({
       admin: { from: (table: keyof typeof queries) => queries[table].builder },
@@ -130,5 +141,36 @@ describe("/api/client-portal/context", () => {
 
     const invalidResponse = await GET(new Request("http://localhost/api/client-portal/context?from=2026-01-01&to=2026-09-03"))
     expect(invalidResponse.status).toBe(400)
+  })
+
+  it("fails closed when a post label is shared with another operation", async () => {
+    const supervisions = createQuery([])
+    const rounds = createQuery([])
+    const attendance = createQuery([])
+    const operationCatalog = createQuery([
+      { client_name: "Puesto Norte", operation_name: "OPERACION ACME" },
+      { client_name: "Puesto Norte", operation_name: "OTRA OPERACION" },
+    ])
+    const queries = { supervisions, round_reports: rounds, attendance_logs: attendance, operation_catalog: operationCatalog }
+
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: { from: (table: keyof typeof queries) => queries[table].builder },
+      actor: { userId: "client-1", customPermissions: ["restricted_access", "client_portal_access"] },
+      error: null,
+      status: 200,
+    })
+    loadClientPortalScopeMock.mockResolvedValue({
+      scope: { operationName: "OPERACION ACME", catalogIds: ["catalog-north"], postNames: ["Puesto Norte"] },
+      error: null,
+      status: 200,
+    })
+
+    const response = await GET(new Request("http://localhost/api/client-portal/context?days=30"))
+
+    expect(response.status).toBe(409)
+    await expect(response.json()).resolves.toMatchObject({ error: expect.stringContaining("comparte nombres de puesto") })
+    expect(supervisions.state.inColumn).toBe("")
+    expect(rounds.state.inColumn).toBe("")
+    expect(attendance.state.inColumn).toBe("")
   })
 })
