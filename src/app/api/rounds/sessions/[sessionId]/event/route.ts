@@ -7,6 +7,12 @@ function isUniqueViolation(error: { code?: string; message?: string } | null) {
   return error?.code === "23505" || String(error?.message ?? "").toLowerCase().includes("duplicate")
 }
 
+function isSameInstant(left: string | null, right: string) {
+  const leftTime = Date.parse(left ?? "")
+  const rightTime = Date.parse(right)
+  return Number.isFinite(leftTime) && leftTime === rightTime
+}
+
 function normalizeNumber(value: unknown) {
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : null
@@ -106,7 +112,7 @@ export async function POST(request: Request, context: { params: Promise<{ sessio
         .eq("session_id", cleanSessionId)
         .eq("idempotency_key", idempotencyKey)
         .maybeSingle<{ session_id: string; round_id: string; checkpoint_id: string; event_type: string; captured_at: string }>()
-      if (existing && existing.session_id === cleanSessionId && existing.round_id === roundId && existing.checkpoint_id === checkpointId && existing.event_type === eventType && existing.captured_at === capturedAt) {
+      if (existing && existing.session_id === cleanSessionId && existing.round_id === roundId && existing.checkpoint_id === checkpointId && existing.event_type === eventType && isSameInstant(existing.captured_at, capturedAt)) {
         return NextResponse.json({ ok: true, idempotent: true })
       }
       return NextResponse.json({ error: "La clave de idempotencia no coincide con el evento original." }, { status: 409 })

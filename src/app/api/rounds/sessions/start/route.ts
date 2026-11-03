@@ -13,6 +13,12 @@ function isUniqueViolation(error: { code?: string; message?: string } | null) {
   return error?.code === "23505" || String(error?.message ?? "").toLowerCase().includes("duplicate")
 }
 
+function isSameInstant(left: string | null, right: string) {
+  const leftTime = Date.parse(left ?? "")
+  const rightTime = Date.parse(right)
+  return Number.isFinite(leftTime) && leftTime === rightTime
+}
+
 export async function POST(request: Request) {
   try {
     const { admin, actor, error, status } = await getAuthenticatedActor(request)
@@ -133,7 +139,7 @@ export async function POST(request: Request) {
         .eq("officer_id", actor.uid)
         .eq("idempotency_key", idempotencyKey)
         .maybeSingle<{ id: string; round_id: string; officer_id: string; started_at: string | null; checkpoints_total: number | null }>()
-      if (existing?.id && existing.round_id === roundId && existing.officer_id === actor.uid && existing.started_at === startedAt && Number(existing.checkpoints_total ?? 0) === Number(payload.checkpoints_total)) {
+      if (existing?.id && existing.round_id === roundId && existing.officer_id === actor.uid && isSameInstant(existing.started_at, startedAt) && Number(existing.checkpoints_total ?? 0) === Number(payload.checkpoints_total)) {
         return NextResponse.json({ ok: true, sessionId: existing.id, idempotent: true })
       }
       return NextResponse.json({ error: "La clave de idempotencia no coincide con la sesión original." }, { status: 409 })
