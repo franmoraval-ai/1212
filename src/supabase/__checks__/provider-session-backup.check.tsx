@@ -149,6 +149,8 @@ describe("provider legacy session migration", () => {
     const userResult = deferred<{ data: { user: typeof legacyUser }; error: null }>()
     window.localStorage.setItem(LEGACY_KEY, JSON.stringify({ accessToken: "legacy-access", refreshToken: "legacy-refresh" }))
     window.localStorage.setItem("ho_offline_mutation_queue_v1", "pending")
+    window.localStorage.setItem("ho_rounds_context_cache_v1", "cached rounds")
+    window.localStorage.setItem("ho_supervision_context_cache_v3", "cached directory")
     validatorAuthMock.setSession.mockResolvedValue({ data: { session: { access_token: "fresh-access", refresh_token: "fresh-refresh" } }, error: null })
     validatorAuthMock.getUser.mockReturnValue(userResult.promise)
 
@@ -160,5 +162,7 @@ describe("provider legacy session migration", () => {
     expect(supabaseMock.auth.setSession).not.toHaveBeenCalled()
     expect(window.localStorage.getItem(LEGACY_KEY)).toBeNull()
     expect(window.localStorage.getItem("ho_offline_mutation_queue_v1")).toBe("pending")
+    expect(window.localStorage.getItem("ho_rounds_context_cache_v1")).toBeNull()
+    expect(window.localStorage.getItem("ho_supervision_context_cache_v3")).toBeNull()
   })
 })

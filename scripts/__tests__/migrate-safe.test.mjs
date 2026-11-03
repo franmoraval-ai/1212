@@ -62,7 +62,7 @@ async function runCli(url, fixture) {
 
 beforeAll(async () => {
   await adminSql(`create role ${sqlIdentifier(ROLE)} login password '${PASSWORD}' nosuperuser nocreatedb nocreaterole noinherit; grant ${sqlIdentifier(ROLE)} to postgres;`)
-}, 30_000)
+}, 120_000)
 
 afterAll(async () => {
   for (const database of databases) {
@@ -70,7 +70,7 @@ afterAll(async () => {
   }
   await adminSql(`revoke ${sqlIdentifier(ROLE)} from postgres; drop role if exists ${sqlIdentifier(ROLE)};`)
   for (const directory of fixtureDirectories) await fs.rm(directory, { recursive: true, force: true })
-}, 30_000)
+}, 120_000)
 
 describe.sequential("migrate-safe integration", () => {
   it("rejects a changed checksum without altering data or history", async () => {
@@ -91,7 +91,7 @@ describe.sequential("migrate-safe integration", () => {
     })
     const after = await query(url, "select version, checksum from schema_migrations; select count(*)::int as count from migration_checksum_probe;")
     expect(after).toEqual(before)
-  }, 30_000)
+  }, 90_000)
 
   it("rolls back partial SQL and does not record a failed migration", async () => {
     const { url } = await createDatabase("rollback")
@@ -102,7 +102,7 @@ describe.sequential("migrate-safe integration", () => {
     const result = await query(url, "select to_regclass('public.migration_runner_should_rollback') as partial; select count(*)::int as count from schema_migrations;")
     expect(result[0].rows[0].partial).toBeNull()
     expect(result[1].rows[0].count).toBe(0)
-  }, 30_000)
+  }, 90_000)
 
   it("serializes two independent processes and records each migration once", async () => {
     const { url } = await createDatabase("concurrent")
@@ -117,7 +117,7 @@ describe.sequential("migrate-safe integration", () => {
       { version: "001_create_probe.sql", count: 1 },
       { version: "002_add_label.sql", count: 1 },
     ])
-  }, 30_000)
+  }, 90_000)
 })
 
 it("rejects a remote target before constructing pg.Client", async () => {

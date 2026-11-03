@@ -92,7 +92,8 @@ describe("/api/client-portal/context", () => {
     expect(supervisions.state).toMatchObject({ inColumn: "operation_catalog_id", inValues: ["catalog-north", "catalog-south"] })
     expect(rounds.state).toMatchObject({ inColumn: "post_name", inValues: ["Puesto Norte", "Puesto Sur"] })
     expect(attendance.state).toMatchObject({ inColumn: "station_post_name", inValues: ["Puesto Norte", "Puesto Sur"] })
-    expect(operationCatalog.state).toMatchObject({ inColumn: "client_name", inValues: ["Puesto Norte", "Puesto Sur"], eqColumn: "is_active", eqValue: true })
+    expect(operationCatalog.state).toMatchObject({ inColumn: "client_name", inValues: ["Puesto Norte", "Puesto Sur"] })
+    expect(operationCatalog.state.eqColumn).toBe("")
     expect(supervisions.state.fromValue).toMatch(/T00:00:00-06:00$/)
     expect(supervisions.state.toExclusiveValue).toMatch(/T00:00:00-06:00$/)
     expect(body).toMatchObject({
@@ -149,7 +150,7 @@ describe("/api/client-portal/context", () => {
     const attendance = createQuery([])
     const operationCatalog = createQuery([
       { client_name: "Puesto Norte", operation_name: "OPERACION ACME" },
-      { client_name: "Puesto Norte", operation_name: "OTRA OPERACION" },
+      { client_name: "Puesto Norte", operation_name: "OTRA OPERACION", is_active: false },
     ])
     const queries = { supervisions, round_reports: rounds, attendance_logs: attendance, operation_catalog: operationCatalog }
 

@@ -126,7 +126,6 @@ export async function GET(request: Request) {
     .from("operation_catalog")
     .select("client_name,operation_name")
     .in("client_name", postNames)
-    .eq("is_active", true)
     .limit(1000)
 
   if (matchingCatalogError) {

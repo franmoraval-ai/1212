@@ -5,7 +5,7 @@ import { supabase } from '@/lib/supabase';
 import { createClient as createSupabaseClient, type User as SupabaseUser } from '@supabase/supabase-js';
 import { normalizePermissions, type CustomPermission } from '@/lib/access-control';
 import { fetchInternalApi } from '@/lib/internal-api';
-import { clearAuthenticatedServiceWorkerCaches } from '@/lib/client-signout';
+import { clearAuthenticatedServiceWorkerCaches, clearOperationalBrowserStorage } from '@/lib/client-signout';
 import { isInvalidRefreshTokenError, isTerminalSessionError } from '@/lib/auth-session-errors';
 import { setOfflineOwner } from '@/lib/offline-owner';
 
@@ -310,6 +310,8 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
       const cachedUserId = String(cachedUser.current?.uid ?? '').trim();
       if (incomingUserId && cachedUserId && incomingUserId !== cachedUserId) {
         void clearAuthenticatedServiceWorkerCaches();
+        clearOperationalBrowserStorage(window.localStorage);
+        clearOperationalBrowserStorage(window.sessionStorage);
         clearStoredSessionBackup();
         clearCachedUser();
         cachedUser.current = null;
@@ -364,6 +366,8 @@ export function SupabaseProvider({ children }: { children: ReactNode }) {
         clearStoredSessionBackup();
       } else if (event === 'SIGNED_OUT') {
         void clearAuthenticatedServiceWorkerCaches();
+        clearOperationalBrowserStorage(window.localStorage);
+        clearOperationalBrowserStorage(window.sessionStorage);
         clearStoredSessionBackup();
         clearCachedUser();
         setOfflineOwner(null);
