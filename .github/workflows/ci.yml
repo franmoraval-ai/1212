@@ -41,5 +41,10 @@ jobs:
       - name: Test
         run: npm run test
 
+      - name: Test local Auth and RLS integration
+        run: npx vitest run src/app/api/__tests__/round-session-auth-rls.integration.test.ts
+        env:
+          RUN_LOCAL_ROUND_AUTH_RLS_INTEGRATION: "1"
+
       - name: Build
         run: npm run build
