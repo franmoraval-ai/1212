@@ -4,6 +4,7 @@
 -- 2) supabase/add_station_profiles.sql
 -- 3) supabase/add_station_shift_mode.sql
 -- 4) supabase/add_l1_attendance.sql
+-- 5) supabase/zz_20261220_add_station_device_handoffs.sql
 
 with expected_tables as (
   select *
@@ -11,6 +12,7 @@ with expected_tables as (
     ('operation_catalog'),
     ('station_officer_authorizations'),
     ('station_profiles'),
+    ('station_devices'),
     ('shift_handoffs'),
     ('attendance_logs'),
     ('round_sessions')
@@ -60,7 +62,11 @@ with expected_indexes as (
     ('idx_shift_handoffs_station_created_at'),
     ('idx_attendance_logs_station_check_in'),
     ('idx_attendance_logs_officer_check_in'),
-    ('idx_attendance_logs_station_open_shift')
+    ('idx_attendance_logs_station_open_shift'),
+    ('station_devices_enabled_idx'),
+    ('attendance_logs_officer_open_shift_unique'),
+    ('round_sessions_attendance_log_idx'),
+    ('round_reports_attendance_log_idx')
   ) as i(index_name)
 )
 select
@@ -82,6 +88,8 @@ with expected_policies as (
     ('station_profiles', 'station_profiles_select_active_users'),
     ('station_profiles', 'station_profiles_l4_insert'),
     ('station_profiles', 'station_profiles_l4_update'),
+    ('station_devices', 'station_devices_l4_select'),
+    ('station_devices', 'station_devices_l4_write'),
     ('shift_handoffs', 'shift_handoffs_select_manager'),
     ('shift_handoffs', 'shift_handoffs_insert_manager'),
     ('attendance_logs', 'attendance_logs_select_authenticated'),
@@ -123,14 +131,24 @@ from public.attendance_logs
 where check_out_at is null;
 
 select
+  count(*) filter (where is_enabled = true) as enabled_station_devices,
+  count(*) filter (where is_enabled = true and last_seen_at > timezone('utc', now()) - interval '24 hours') as devices_seen_last_24h
+from public.station_devices;
+
+select
   oc.operation_name,
   oc.client_name as post_name,
   sp.is_enabled,
   sp.device_label,
+  sd.device_label as bound_device,
+  sd.is_enabled as device_enabled,
+  sd.last_seen_at as device_last_seen_at,
   sp.updated_at
 from public.operation_catalog oc
 left join public.station_profiles sp
   on sp.operation_catalog_id = oc.id
+left join public.station_devices sd
+  on sd.operation_catalog_id = oc.id
 where oc.is_active = true
 order by oc.operation_name, oc.client_name
 limit 50;

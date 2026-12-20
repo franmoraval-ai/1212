@@ -3,6 +3,9 @@ import { buildStationKey, resolveStationReference } from "@/lib/stations"
 import { isOfficerAuthorizedForStation, loadAuthorizedOfficersForStation } from "@/lib/station-officer-authorizations"
 import { isStationProfilesSchemaMissing, loadStationProfileForStation } from "@/lib/station-profiles"
 import { getAuthenticatedActor, isDirector } from "@/lib/server-auth"
+import { verifyOfficerShiftCredential, type ShiftCredentialMethod } from "@/lib/shift-credentials"
+import { validateStationDevice, type StationDeviceRecord } from "@/lib/station-devices"
+import { consumeAuthRateLimit, readAuthRateLimitConfig } from "@/lib/auth-rate-limit"
 
 type AttendanceRow = {
   id: string
@@ -16,6 +19,7 @@ type AttendanceRow = {
   worked_minutes?: number | null
   notes?: string | null
   created_by_device_email?: string | null
+  station_device_id?: string | null
   created_at?: string | null
 }
 
@@ -28,6 +32,51 @@ const SCHEMA_HINT = "Ejecute supabase/add_l1_attendance.sql para habilitar entra
 
 function canOperateShiftMode(actor: NonNullable<Awaited<ReturnType<typeof getAuthenticatedActor>>["actor"]>) {
   return isDirector(actor) || Number(actor.roleLevel ?? 0) <= 1
+}
+
+async function validateCredentialRateLimit(request: Request, stationKey: string, officerUserId: string) {
+  if (String(process.env.AUTH_RATE_LIMIT_HMAC_SECRET ?? "").length < 32 && process.env.NODE_ENV !== "production") {
+    return { ok: true as const, status: 200, error: null, retryAfterSec: 0 }
+  }
+  const config = readAuthRateLimitConfig("shift-credential", { limit: 6, windowMs: 5 * 60 * 1000 })
+  if (!config.enabled) return { ok: true as const, status: 200, error: null, retryAfterSec: 0 }
+
+  const result = await consumeAuthRateLimit({
+    request,
+    scope: "shift-credential",
+    identity: `${stationKey}:${officerUserId}`,
+    mode: "identity",
+    limit: config.limit,
+    windowMs: config.windowMs,
+  })
+  if (result.ok) return { ok: true as const, status: 200, error: null, retryAfterSec: 0 }
+  if (result.unavailable) {
+    return { ok: false as const, status: 503, error: "El control de seguridad del relevo no está disponible.", retryAfterSec: result.retryAfterSec }
+  }
+  return { ok: false as const, status: 429, error: "Demasiados intentos de credencial. Espere antes de intentar de nuevo.", retryAfterSec: result.retryAfterSec }
+}
+
+async function validateDeviceForStation(
+  admin: NonNullable<Awaited<ReturnType<typeof getAuthenticatedActor>>["admin"]>,
+  request: Request,
+  station: ReturnType<typeof resolveStationReference>,
+) {
+  const profile = await loadStationProfileForStation(admin, station)
+  if (!profile.ok) {
+    const message = String(profile.error ?? "")
+    return {
+      ok: false as const,
+      status: isStationProfilesSchemaMissing(message) ? 503 : 500,
+      error: isStationProfilesSchemaMissing(message)
+        ? "Aplique la migración de puestos L1 antes de operar turnos."
+        : "No se pudo validar el registro operativo del puesto.",
+      device: null,
+    }
+  }
+  if (!profile.record?.operationCatalogId) {
+    return { ok: false as const, status: 403, error: "Este puesto todavía no está registrado en L1 operativo.", device: null }
+  }
+  return validateStationDevice(admin, request, profile.record.operationCatalogId)
 }
 
 function buildWorkedMinutes(startedAt: string | null | undefined, endedAt: string | null | undefined) {
@@ -80,7 +129,7 @@ function mapAttendanceRow(row: AttendanceRow) {
 async function loadHistory(admin: NonNullable<Awaited<ReturnType<typeof getAuthenticatedActor>>["admin"]>, stationLabel: string) {
   const { data, error } = await admin
     .from("attendance_logs")
-    .select("id,station_label,station_post_name,officer_user_id,officer_name,officer_email,check_in_at,check_out_at,worked_minutes,notes,created_by_device_email,created_at")
+    .select("id,station_label,station_post_name,officer_user_id,officer_name,officer_email,check_in_at,check_out_at,worked_minutes,notes,created_by_device_email,station_device_id,created_at")
     .eq("station_label", stationLabel)
     .order("check_in_at", { ascending: false })
     .limit(20)
@@ -92,7 +141,7 @@ async function loadHistory(admin: NonNullable<Awaited<ReturnType<typeof getAuthe
 async function loadHistoryCandidates(admin: NonNullable<Awaited<ReturnType<typeof getAuthenticatedActor>>["admin"]>, scope: AttendanceScope) {
   const { data, error } = await admin
     .from("attendance_logs")
-    .select("id,station_label,station_post_name,officer_user_id,officer_name,officer_email,check_in_at,check_out_at,worked_minutes,notes,created_by_device_email,created_at")
+    .select("id,station_label,station_post_name,officer_user_id,officer_name,officer_email,check_in_at,check_out_at,worked_minutes,notes,created_by_device_email,station_device_id,created_at")
     .in("station_label", Array.from(new Set([scope.key, scope.legacyLabel].filter(Boolean))))
     .order("check_in_at", { ascending: false })
     .limit(20)
@@ -104,7 +153,7 @@ async function loadHistoryCandidates(admin: NonNullable<Awaited<ReturnType<typeo
 async function loadActiveShift(admin: NonNullable<Awaited<ReturnType<typeof getAuthenticatedActor>>["admin"]>, stationLabel: string) {
   const { data, error } = await admin
     .from("attendance_logs")
-    .select("id,station_label,station_post_name,officer_user_id,officer_name,officer_email,check_in_at,check_out_at,worked_minutes,notes,created_by_device_email,created_at")
+    .select("id,station_label,station_post_name,officer_user_id,officer_name,officer_email,check_in_at,check_out_at,worked_minutes,notes,created_by_device_email,station_device_id,created_at")
     .eq("station_label", stationLabel)
     .is("check_out_at", null)
     .order("check_in_at", { ascending: false })
@@ -118,7 +167,7 @@ async function loadActiveShift(admin: NonNullable<Awaited<ReturnType<typeof getA
 async function loadActiveShiftCandidates(admin: NonNullable<Awaited<ReturnType<typeof getAuthenticatedActor>>["admin"]>, scope: AttendanceScope) {
   const { data, error } = await admin
     .from("attendance_logs")
-    .select("id,station_label,station_post_name,officer_user_id,officer_name,officer_email,check_in_at,check_out_at,worked_minutes,notes,created_by_device_email,created_at")
+    .select("id,station_label,station_post_name,officer_user_id,officer_name,officer_email,check_in_at,check_out_at,worked_minutes,notes,created_by_device_email,station_device_id,created_at")
     .in("station_label", Array.from(new Set([scope.key, scope.legacyLabel].filter(Boolean))))
     .is("check_out_at", null)
     .order("check_in_at", { ascending: false })
@@ -252,6 +301,9 @@ export async function GET(request: Request) {
   const stationPostName = scopedStation.stationPostName
   const stationLabel = scopedStation.stationLabel
   const attendanceScope = { key: station.key, legacyLabel: stationPostName }
+  const deviceValidation = isDirector(actor)
+    ? { ok: true as const, status: 200, error: null, device: null }
+    : await validateDeviceForStation(admin, request, station)
   const shouldLoadOfficerRoster = canOperateShiftMode(actor)
   const officers = shouldLoadOfficerRoster ? await loadAuthorizedOfficersForStation(admin, station, stationPostName) : { rows: [], error: null }
   if (officers.error) {
@@ -281,6 +333,9 @@ export async function GET(request: Request) {
     history: filteredHistoryRows.map(mapAttendanceRow),
     activeShift: filteredActiveShiftRows[0] ? mapAttendanceRow(filteredActiveShiftRows[0]) : null,
     officers: officers.rows ?? [],
+    stationDeviceVerified: deviceValidation.ok,
+    stationDevice: deviceValidation.device,
+    stationDeviceMessage: deviceValidation.ok ? null : deviceValidation.error,
     station: {
       label: stationLabel,
       postName: stationPostName,
@@ -308,6 +363,8 @@ export async function POST(request: Request) {
       officerUserId?: string
       activeShiftId?: string
       notes?: string
+      credentialMethod?: ShiftCredentialMethod
+      credential?: string
     }
 
     const requestedLabel = String(body.stationLabel ?? "").trim()
@@ -322,6 +379,8 @@ export async function POST(request: Request) {
     const attendanceScope = { key: station.key, legacyLabel: stationPostName }
     const action = String(body.action ?? "check_in").trim().toLowerCase()
     const notes = String(body.notes ?? "").trim() || null
+    const credentialMethod: ShiftCredentialMethod = body.credentialMethod === "nfc" ? "nfc" : "pin"
+    const credential = String(body.credential ?? "")
 
     if (action === "check_out") {
       const activeShiftCandidates = await loadActiveShiftCandidates(admin, attendanceScope)
@@ -341,6 +400,54 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "No hay un turno activo para marcar salida." }, { status: 409 })
       }
 
+      let stationDevice: StationDeviceRecord | null = null
+      if (!isDirector(actor)) {
+        const deviceValidation = await validateDeviceForStation(admin, request, station)
+        if (!deviceValidation.ok || !deviceValidation.device) {
+          return NextResponse.json({ error: deviceValidation.error }, { status: deviceValidation.status })
+        }
+        stationDevice = deviceValidation.device
+
+        const activeOfficerUserId = String(activeShift.officer_user_id ?? "").trim()
+        if (!activeOfficerUserId) {
+          return NextResponse.json({ error: "El turno activo no tiene un oficial identificable. Solicite cierre manual L4." }, { status: 409 })
+        }
+
+        const { data: activeRound, error: activeRoundError } = await admin
+          .from("round_sessions")
+          .select("id")
+          .eq("attendance_log_id", activeShift.id)
+          .in("status", ["in_progress", "active", "activa"])
+          .limit(1)
+          .maybeSingle<{ id: string }>()
+        if (activeRoundError) {
+          const message = String(activeRoundError.message ?? "").toLowerCase()
+          if (message.includes("attendance_log_id")) {
+            return NextResponse.json({ error: "Ejecute la migración de relevo y rondas antes de cerrar el turno." }, { status: 503 })
+          }
+          return NextResponse.json({ error: "No se pudo validar si el oficial tiene una ronda activa." }, { status: 500 })
+        }
+        if (activeRound?.id) {
+          return NextResponse.json({ error: "Finalice o cancele la ronda activa antes de entregar el puesto." }, { status: 409 })
+        }
+
+        const rateLimit = await validateCredentialRateLimit(request, station.key, activeOfficerUserId)
+        if (!rateLimit.ok) {
+          return NextResponse.json({ error: rateLimit.error }, {
+            status: rateLimit.status,
+            headers: rateLimit.status === 429 ? { "Retry-After": String(rateLimit.retryAfterSec) } : undefined,
+          })
+        }
+        const credentialValidation = await verifyOfficerShiftCredential(admin, {
+          officerUserId: activeOfficerUserId,
+          method: credentialMethod,
+          credential,
+        })
+        if (!credentialValidation.ok) {
+          return NextResponse.json({ error: credentialValidation.error }, { status: credentialValidation.status })
+        }
+      }
+
       const checkOutAt = new Date().toISOString()
       const workedMinutes = buildWorkedMinutes(activeShift.check_in_at, checkOutAt)
       const recoveredNotes = buildRecoveredCloseNotes(activeShift.notes, requestedShiftId, String(activeShift.id))
@@ -353,6 +460,9 @@ export async function POST(request: Request) {
           check_out_at: checkOutAt,
           worked_minutes: workedMinutes,
           notes: effectiveNotes,
+          check_out_auth_method: isDirector(actor) ? "l4_override" : credentialMethod,
+          closed_by_officer_user_id: isDirector(actor) ? null : activeShift.officer_user_id,
+          station_device_id: activeShift.station_device_id ?? stationDevice?.id ?? null,
         })
         .eq("id", activeShift.id)
 
@@ -386,6 +496,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: operationalStation.error, stationProfile: operationalStation.profile }, { status: operationalStation.status })
     }
 
+    let stationDevice: StationDeviceRecord | null = null
+    if (!isDirector(actor)) {
+      const operationCatalogId = String(operationalStation.profile?.operationCatalogId ?? "").trim()
+      if (!operationCatalogId) {
+        return NextResponse.json({ error: "El puesto no tiene un registro operativo válido." }, { status: 403 })
+      }
+      const deviceValidation = await validateStationDevice(admin, request, operationCatalogId)
+      if (!deviceValidation.ok || !deviceValidation.device) {
+        return NextResponse.json({ error: deviceValidation.error, stationProfile: operationalStation.profile }, { status: deviceValidation.status })
+      }
+      stationDevice = deviceValidation.device
+    }
+
     const activeShiftCandidates = await loadActiveShiftCandidates(admin, attendanceScope)
     const activeShiftRows = activeShiftCandidates.rows ? await filterAttendanceRowsForStation(admin, station, activeShiftCandidates.rows) : null
     const activeShiftResult = { row: activeShiftRows?.[0] ?? null, error: activeShiftCandidates.error }
@@ -417,6 +540,24 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "El oficial no está autorizado o disponible para este puesto." }, { status: 404 })
     }
 
+    if (!isDirector(actor)) {
+      const rateLimit = await validateCredentialRateLimit(request, station.key, officerUserId)
+      if (!rateLimit.ok) {
+        return NextResponse.json({ error: rateLimit.error }, {
+          status: rateLimit.status,
+          headers: rateLimit.status === 429 ? { "Retry-After": String(rateLimit.retryAfterSec) } : undefined,
+        })
+      }
+      const credentialValidation = await verifyOfficerShiftCredential(admin, {
+        officerUserId,
+        method: credentialMethod,
+        credential,
+      })
+      if (!credentialValidation.ok) {
+        return NextResponse.json({ error: credentialValidation.error }, { status: credentialValidation.status })
+      }
+    }
+
     const checkInAt = new Date().toISOString()
     const officerName = String(officerRow.name ?? officerRow.email ?? "Oficial").trim() || "Oficial"
     const officerEmail = String(officerRow.email ?? "").trim().toLowerCase() || null
@@ -433,15 +574,20 @@ export async function POST(request: Request) {
         notes,
         created_by_device_email: actor.email,
         created_by_device_user_id: actor.uid,
+        station_device_id: stationDevice?.id ?? null,
+        check_in_auth_method: isDirector(actor) ? "l4_override" : credentialMethod,
         created_at: checkInAt,
       })
-      .select("id,station_label,station_post_name,officer_user_id,officer_name,officer_email,check_in_at,check_out_at,worked_minutes,notes,created_by_device_email,created_at")
+      .select("id,station_label,station_post_name,officer_user_id,officer_name,officer_email,check_in_at,check_out_at,worked_minutes,notes,created_by_device_email,station_device_id,created_at")
       .maybeSingle()
 
     if (insertError) {
       const message = String(insertError.message ?? "")
       if (message.toLowerCase().includes("attendance_logs")) {
         return NextResponse.json({ error: SCHEMA_HINT }, { status: 503 })
+      }
+      if (insertError.code === "23505" || message.toLowerCase().includes("duplicate")) {
+        return NextResponse.json({ error: "El oficial ya tiene un turno abierto en otro puesto." }, { status: 409 })
       }
       return NextResponse.json({ error: "No se pudo registrar la entrada del oficial." }, { status: 500 })
     }

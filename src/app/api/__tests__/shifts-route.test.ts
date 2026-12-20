@@ -6,12 +6,16 @@ const {
   loadAuthorizedOfficersForStationMock,
   loadStationProfileForStationMock,
   isDirectorMock,
+  validateStationDeviceMock,
+  verifyOfficerShiftCredentialMock,
 } = vi.hoisted(() => ({
   getAuthenticatedActorMock: vi.fn(),
   isOfficerAuthorizedForStationMock: vi.fn(),
   loadAuthorizedOfficersForStationMock: vi.fn(),
   loadStationProfileForStationMock: vi.fn(),
   isDirectorMock: vi.fn((actor: { roleLevel?: number } | null) => Number(actor?.roleLevel ?? 0) >= 4),
+  validateStationDeviceMock: vi.fn(),
+  verifyOfficerShiftCredentialMock: vi.fn(),
 }))
 
 vi.mock("@/lib/server-auth", () => ({
@@ -27,6 +31,19 @@ vi.mock("@/lib/station-officer-authorizations", () => ({
 vi.mock("@/lib/station-profiles", () => ({
   loadStationProfileForStation: loadStationProfileForStationMock,
   isStationProfilesSchemaMissing: (message: string) => String(message ?? "").toLowerCase().includes("station_profiles"),
+}))
+
+vi.mock("@/lib/station-devices", () => ({
+  validateStationDevice: validateStationDeviceMock,
+}))
+
+vi.mock("@/lib/shift-credentials", () => ({
+  verifyOfficerShiftCredential: verifyOfficerShiftCredentialMock,
+}))
+
+vi.mock("@/lib/auth-rate-limit", () => ({
+  readAuthRateLimitConfig: () => ({ enabled: false, limit: 6, windowMs: 300000 }),
+  consumeAuthRateLimit: vi.fn(),
 }))
 
 import { GET, POST } from "@/app/api/shifts/route"
@@ -57,13 +74,27 @@ function createDirectorActor() {
   }
 }
 
-function createAttendanceAdminStub() {
+function createAttendanceAdminStub(activeRoundId: string | null = null) {
   const updates: Array<{ values: Record<string, unknown>; eq: Array<{ column: string; value: unknown }> }> = []
 
   return {
     updates,
     client: {
       from(table: string) {
+        if (table === "round_sessions") {
+          return {
+            select() {
+              const builder = {
+                eq() { return builder },
+                in() { return builder },
+                limit() { return builder },
+                maybeSingle() { return Promise.resolve({ data: activeRoundId ? { id: activeRoundId } : null, error: null }) },
+              }
+              return builder
+            },
+          }
+        }
+
         if (table === "attendance_logs") {
           return {
             select() {
@@ -155,6 +186,8 @@ describe("/api/shifts", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     loadAuthorizedOfficersForStationMock.mockResolvedValue({ rows: [], error: null, source: "catalog" })
+    validateStationDeviceMock.mockResolvedValue({ ok: true, status: 200, error: null, device: { id: "device-1", operationCatalogId: "catalog-1", deviceLabel: "CELULAR PAVAS", isEnabled: true } })
+    verifyOfficerShiftCredentialMock.mockResolvedValue({ ok: true, status: 200, error: null, method: "pin" })
   })
 
   it("returns 503 when station authorization schema is missing on GET", async () => {
@@ -309,6 +342,8 @@ describe("/api/shifts", () => {
         stationLabel: "Casa Pavas",
         stationPostName: "Casa Pavas",
         activeShiftId: "shift-local-stale",
+        credentialMethod: "pin",
+        credential: "1234",
       }),
     }))
     const body = await response.json()
@@ -319,5 +354,55 @@ describe("/api/shifts", () => {
     expect(admin.updates[0]?.eq).toContainEqual({ column: "id", value: "shift-1" })
     expect(String(admin.updates[0]?.values.notes ?? "")).toContain("turno solicitado shift-local-stale")
     expect(String(admin.updates[0]?.values.notes ?? "")).toContain("turno activo real shift-1")
+  })
+
+  it("rejects an invalid outgoing officer credential", async () => {
+    const admin = createAttendanceAdminStub()
+    isOfficerAuthorizedForStationMock.mockResolvedValue({ ok: true, error: null, isAuthorized: true, source: "catalog", operationCatalogId: "catalog-1" })
+    loadStationProfileForStationMock.mockResolvedValue({
+      ok: true,
+      error: null,
+      record: { id: "profile-1", operationCatalogId: "catalog-1", catalogIsActive: true, isEnabled: true },
+    })
+    verifyOfficerShiftCredentialMock.mockResolvedValue({ ok: false, status: 401, error: "Credencial incorrecta o no configurada." })
+    getAuthenticatedActorMock.mockResolvedValue({ admin: admin.client, actor: createActor(), error: null, status: 200 })
+
+    const response = await POST(new Request("http://localhost/api/shifts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "check_out",
+        stationLabel: "Casa Pavas",
+        stationPostName: "Casa Pavas",
+        credentialMethod: "pin",
+        credential: "9999",
+      }),
+    }))
+
+    expect(response.status).toBe(401)
+    expect(admin.updates).toHaveLength(0)
+  })
+
+  it("blocks handoff while the outgoing officer has a round in progress", async () => {
+    const admin = createAttendanceAdminStub("round-session-1")
+    isOfficerAuthorizedForStationMock.mockResolvedValue({ ok: true, error: null, isAuthorized: true, source: "catalog", operationCatalogId: "catalog-1" })
+    loadStationProfileForStationMock.mockResolvedValue({
+      ok: true,
+      error: null,
+      record: { id: "profile-1", operationCatalogId: "catalog-1", catalogIsActive: true, isEnabled: true },
+    })
+    getAuthenticatedActorMock.mockResolvedValue({ admin: admin.client, actor: createActor(), error: null, status: 200 })
+
+    const response = await POST(new Request("http://localhost/api/shifts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "check_out", stationLabel: "Casa Pavas", stationPostName: "Casa Pavas", credentialMethod: "pin", credential: "1234" }),
+    }))
+    const body = await response.json()
+
+    expect(response.status).toBe(409)
+    expect(body.error).toContain("ronda activa")
+    expect(verifyOfficerShiftCredentialMock).not.toHaveBeenCalled()
+    expect(admin.updates).toHaveLength(0)
   })
 })

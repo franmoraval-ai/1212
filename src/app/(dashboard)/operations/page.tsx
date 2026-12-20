@@ -15,7 +15,7 @@ import { useSupabase, useUser } from "@/supabase"
 import { toSnakeCaseKeys, nowIso } from "@/lib/supabase-db"
 import { useToast } from "@/hooks/use-toast"
 import { fetchInternalApi } from "@/lib/internal-api"
-import { Building2, Cpu, Loader2, Pencil, Plus, RadioTower, ShieldCheck, Trash2, UserRound, Users, X } from "lucide-react"
+import { Building2, Cpu, Loader2, Pencil, Plus, RadioTower, ShieldCheck, Smartphone, Trash2, UserRound, Users, X } from "lucide-react"
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog"
 
 type OperationCatalogRow = {
@@ -83,6 +83,9 @@ export default function OperationsPage() {
   const [profileNotes, setProfileNotes] = useState("")
   const [profileSaving, setProfileSaving] = useState(false)
   const [profileError, setProfileError] = useState<string | null>(null)
+  const [profileDeviceRegistered, setProfileDeviceRegistered] = useState(false)
+  const [profileDeviceBoundHere, setProfileDeviceBoundHere] = useState(false)
+  const [profileDeviceBinding, setProfileDeviceBinding] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<OperationCatalogRow | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
 
@@ -424,15 +427,87 @@ export default function OperationsPage() {
     }
   }, [fetchWithAuthRetry])
 
+  const loadProfileDeviceBinding = useCallback(async (operationCatalogId: string) => {
+    try {
+      const response = await fetchWithAuthRetry(`/api/station-device?operationCatalogId=${encodeURIComponent(operationCatalogId)}`, { method: "GET" })
+      const result = (await response.json()) as { error?: string; registered?: boolean; boundHere?: boolean }
+      if (!response.ok) {
+        setProfileDeviceRegistered(false)
+        setProfileDeviceBoundHere(false)
+        setProfileError(String(result.error ?? "No se pudo consultar el celular del puesto."))
+        return
+      }
+      setProfileDeviceRegistered(Boolean(result.registered))
+      setProfileDeviceBoundHere(Boolean(result.boundHere))
+    } catch {
+      setProfileDeviceRegistered(false)
+      setProfileDeviceBoundHere(false)
+    }
+  }, [fetchWithAuthRetry])
+
   const handleOpenProfileDialog = useCallback((item: OperationCatalogRow) => {
     const existing = stationProfilesMap.get(String(item.id ?? ""))
     setSelectedProfileOperation(item)
     setProfileEnabled(existing?.isEnabled ?? item.isActive !== false)
     setProfileDeviceLabel(String(existing?.deviceLabel ?? "").trim())
     setProfileNotes(String(existing?.notes ?? "").trim())
+    setProfileDeviceRegistered(false)
+    setProfileDeviceBoundHere(false)
     setProfileError(null)
     setProfileDialogOpen(true)
-  }, [stationProfilesMap])
+    void loadProfileDeviceBinding(String(item.id ?? ""))
+  }, [loadProfileDeviceBinding, stationProfilesMap])
+
+  const handleBindCurrentDevice = useCallback(async () => {
+    if (!selectedProfileOperation?.id || !profileDeviceLabel.trim()) {
+      setProfileError("Indique una etiqueta para vincular este celular.")
+      return
+    }
+    setProfileDeviceBinding(true)
+    setProfileError(null)
+    try {
+      const response = await fetchWithAuthRetry("/api/station-device", {
+        method: "POST",
+        body: JSON.stringify({
+          operationCatalogId: selectedProfileOperation.id,
+          deviceLabel: profileDeviceLabel.trim(),
+        }),
+      })
+      const result = (await response.json()) as { error?: string }
+      if (!response.ok) {
+        setProfileError(String(result.error ?? "No se pudo vincular este celular."))
+        return
+      }
+      setProfileDeviceRegistered(true)
+      setProfileDeviceBoundHere(true)
+      toast({ title: "Celular vinculado", description: "Este dispositivo quedó autorizado exclusivamente para el puesto." })
+    } catch {
+      setProfileError("No se pudo vincular este celular.")
+    } finally {
+      setProfileDeviceBinding(false)
+    }
+  }, [fetchWithAuthRetry, profileDeviceLabel, selectedProfileOperation?.id, toast])
+
+  const handleUnbindDevice = useCallback(async () => {
+    if (!selectedProfileOperation?.id) return
+    setProfileDeviceBinding(true)
+    setProfileError(null)
+    try {
+      const response = await fetchWithAuthRetry(`/api/station-device?operationCatalogId=${encodeURIComponent(selectedProfileOperation.id)}`, { method: "DELETE" })
+      const result = (await response.json()) as { error?: string }
+      if (!response.ok) {
+        setProfileError(String(result.error ?? "No se pudo desvincular el celular."))
+        return
+      }
+      setProfileDeviceRegistered(false)
+      setProfileDeviceBoundHere(false)
+      toast({ title: "Celular desvinculado", description: "El puesto ya no permite operación desde el dispositivo anterior." })
+    } catch {
+      setProfileError("No se pudo desvincular el celular.")
+    } finally {
+      setProfileDeviceBinding(false)
+    }
+  }, [fetchWithAuthRetry, selectedProfileOperation?.id, toast])
 
   const handleSaveProfile = useCallback(async () => {
     if (!selectedProfileOperation?.id) return
@@ -588,6 +663,45 @@ export default function OperationsPage() {
                 placeholder="Ej: BCR SAN JOSE"
                 className="bg-black/30 border-white/10"
               />
+              <div className="rounded border border-cyan-400/20 bg-cyan-400/10 p-3 space-y-2">
+                <div className="flex items-center gap-2">
+                  <Smartphone className="w-4 h-4 text-cyan-200" />
+                  <p className="text-[10px] uppercase font-black text-cyan-100">
+                    {profileDeviceBoundHere
+                      ? "Este celular está vinculado al puesto"
+                      : profileDeviceRegistered
+                        ? "El puesto está vinculado a otro celular"
+                        : "El puesto todavía no tiene celular vinculado"}
+                  </p>
+                </div>
+                <p className="text-[10px] text-white/55">
+                  Abra esta pantalla físicamente en el celular corporativo y vincúlelo. Al vincular uno nuevo, el anterior queda revocado.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-8 bg-cyan-300 text-black hover:bg-cyan-200 text-[10px] font-black uppercase"
+                    disabled={profileDeviceBinding || !profileDeviceLabel.trim()}
+                    onClick={() => void handleBindCurrentDevice()}
+                  >
+                    {profileDeviceBinding ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <Smartphone className="w-3.5 h-3.5 mr-1" />}
+                    {profileDeviceBoundHere ? "Renovar vínculo" : "Vincular este celular"}
+                  </Button>
+                  {profileDeviceRegistered ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-8 border-red-400/30 text-red-200 text-[10px] font-black uppercase"
+                      disabled={profileDeviceBinding}
+                      onClick={() => void handleUnbindDevice()}
+                    >
+                      Desvincular
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
             </div>
 
             <div className="space-y-1.5">
@@ -874,7 +988,7 @@ export default function OperationsPage() {
       </Dialog>
 
       <Dialog open={profileDialogOpen} onOpenChange={setProfileDialogOpen}>
-        <DialogContent className="bg-black border-white/10 text-white w-[95vw] md:max-w-xl">
+        <DialogContent className="bg-black border-white/10 text-white w-[95vw] md:max-w-xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 uppercase text-sm font-black tracking-wider">
               <Cpu className="w-4 h-4 text-primary" /> Registro L1 operativo

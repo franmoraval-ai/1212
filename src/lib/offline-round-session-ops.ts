@@ -16,6 +16,7 @@ type RoundSessionStartPayload = {
   roundId: string
   roundName?: string
   postName?: string
+  attendanceLogId?: string | null
   officerId?: string | null
   officerName?: string
   startedAt: string
@@ -214,6 +215,7 @@ function isRetryableSessionError(status: number, message: string) {
 function isPermanentSessionError(message: string) {
   const normalized = message.toLowerCase()
   return normalized.includes("no autenticado") || normalized.includes("permiso") || normalized.includes("forbidden") || normalized.includes("row-level security") || normalized.includes("inválido") || normalized.includes("invalido")
+    || normalized.includes("turno activo")
 }
 
 function isClosedSessionResponse(status: number, message: string) {

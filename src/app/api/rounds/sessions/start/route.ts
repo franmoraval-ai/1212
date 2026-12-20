@@ -3,6 +3,8 @@ import { resolveStationReference } from "@/lib/stations"
 import { isOfficerAuthorizedForStation } from "@/lib/station-officer-authorizations"
 import { isStationProfilesSchemaMissing, loadStationProfileForStation } from "@/lib/station-profiles"
 import { getAuthenticatedActor } from "@/lib/server-auth"
+import { validateStationDevice, type StationDeviceRecord } from "@/lib/station-devices"
+import { loadActiveStationShift, type ActiveStationShift } from "@/lib/active-station-shift"
 
 function isActiveRoundStatus(value: unknown) {
   const normalized = String(value ?? "").trim().toLowerCase()
@@ -30,6 +32,7 @@ export async function POST(request: Request) {
       roundId?: string
       roundName?: string
       postName?: string
+      attendanceLogId?: string | null
       officerId?: string
       officerName?: string
       supervisorId?: string
@@ -63,8 +66,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "La ronda no esta activa." }, { status: 409 })
     }
 
+    let activeShift: ActiveStationShift | null = null
+    let stationDevice: StationDeviceRecord | null = null
     if (Number(actor.roleLevel ?? 0) <= 1) {
-      const station = resolveStationReference({ stationLabel: round.post ?? body.postName ?? "" })
+      const station = resolveStationReference({ assigned: actor.assigned, stationLabel: round.post ?? body.postName ?? "" })
       const authorization = await isOfficerAuthorizedForStation(admin, actor.userId, station)
       if (!authorization.ok) {
         if (authorization.source === "schema-missing") {
@@ -88,6 +93,31 @@ export async function POST(request: Request) {
       if (!stationProfile.record || !stationProfile.record.catalogIsActive || !stationProfile.record.isEnabled) {
         return NextResponse.json({ error: "El puesto de esta ronda no está habilitado en L1 operativo." }, { status: 403 })
       }
+
+      const deviceValidation = await validateStationDevice(admin, request, stationProfile.record.operationCatalogId)
+      if (!deviceValidation.ok || !deviceValidation.device) {
+        return NextResponse.json({ error: deviceValidation.error }, { status: deviceValidation.status })
+      }
+      stationDevice = deviceValidation.device
+
+      const activeShiftResult = await loadActiveStationShift(admin, station)
+      if (activeShiftResult.error) {
+        return NextResponse.json({ error: "No se pudo validar el turno activo antes de iniciar la ronda." }, { status: 500 })
+      }
+      if (!activeShiftResult.shift?.officerUserId) {
+        return NextResponse.json({ error: "Abra el turno del oficial antes de iniciar la ronda." }, { status: 409 })
+      }
+      const requestedAttendanceLogId = String(body.attendanceLogId ?? "").trim()
+      if (!requestedAttendanceLogId) {
+        return NextResponse.json({ error: "Falta identificar el turno activo para iniciar la ronda." }, { status: 400 })
+      }
+      if (requestedAttendanceLogId && requestedAttendanceLogId !== activeShiftResult.shift.id) {
+        return NextResponse.json({ error: "El turno activo cambió antes de iniciar la ronda. Refresque el puesto." }, { status: 409 })
+      }
+      if (activeShiftResult.shift.stationDeviceId !== stationDevice.id) {
+        return NextResponse.json({ error: "El turno activo no fue abierto desde este celular. Realice el relevo en el dispositivo autorizado." }, { status: 403 })
+      }
+      activeShift = activeShiftResult.shift
     }
 
     const startedAt = String(body.startedAt ?? "").trim() || new Date().toISOString()
@@ -95,11 +125,14 @@ export async function POST(request: Request) {
     const idempotencyKey = String(body.idempotencyKey ?? "").trim()
     if (idempotencyKey.length > 128) return NextResponse.json({ error: "idempotencyKey inválida." }, { status: 400 })
 
+    const effectiveOfficerId = activeShift?.officerUserId || actor.uid
+    const effectiveOfficerName = activeShift?.officerName || String(body.officerName ?? actor.firstName ?? actor.email).trim() || actor.email
+
     const findLegacySession = async () => admin
       .from("round_sessions")
       .select("id")
       .eq("round_id", roundId)
-      .eq("officer_id", actor.uid)
+      .eq("officer_id", effectiveOfficerId)
       .eq("started_at", startedAt)
       .limit(1)
       .maybeSingle<{ id: string }>()
@@ -114,9 +147,12 @@ export async function POST(request: Request) {
       round_id: roundId,
       round_name: String(body.roundName ?? "").trim() || String(round.name ?? "").trim() || null,
       post_name: String(body.postName ?? "").trim() || String(round.post ?? "").trim() || null,
-      officer_id: actor.uid,
-      officer_name: String(body.officerName ?? actor.firstName ?? actor.email).trim() || actor.email,
+      officer_id: effectiveOfficerId,
+      officer_name: effectiveOfficerName,
       supervisor_id: null,
+      attendance_log_id: activeShift?.id ?? null,
+      station_device_id: stationDevice?.id ?? null,
+      device_user_id: actor.uid,
       status: "in_progress",
       started_at: startedAt,
       expected_end_at: String(body.expectedEndAt ?? "").trim() || null,
@@ -136,10 +172,10 @@ export async function POST(request: Request) {
     if (insertError && idempotencyKey && isUniqueViolation(insertError)) {
       const { data: existing } = await admin.from("round_sessions")
         .select("id,round_id,officer_id,started_at,checkpoints_total")
-        .eq("officer_id", actor.uid)
+        .eq("officer_id", effectiveOfficerId)
         .eq("idempotency_key", idempotencyKey)
         .maybeSingle<{ id: string; round_id: string; officer_id: string; started_at: string | null; checkpoints_total: number | null }>()
-      if (existing?.id && existing.round_id === roundId && existing.officer_id === actor.uid && isSameInstant(existing.started_at, startedAt) && Number(existing.checkpoints_total ?? 0) === Number(payload.checkpoints_total)) {
+      if (existing?.id && existing.round_id === roundId && existing.officer_id === effectiveOfficerId && isSameInstant(existing.started_at, startedAt) && Number(existing.checkpoints_total ?? 0) === Number(payload.checkpoints_total)) {
         return NextResponse.json({ ok: true, sessionId: existing.id, idempotent: true })
       }
       return NextResponse.json({ error: "La clave de idempotencia no coincide con la sesión original." }, { status: 409 })

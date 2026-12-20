@@ -53,6 +53,7 @@ type UseRoundSessionControllerOptions = {
   bulletinContext: BulletinContextLike
   stationLabel: string
   stationPostName: string
+  activeShiftId: string | null
   actingOfficerName: string
   stationModeEnabled: boolean
   checkpointCount: number
@@ -75,6 +76,7 @@ export function useRoundSessionController({
   bulletinContext,
   stationLabel,
   stationPostName,
+  activeShiftId,
   actingOfficerName,
   stationModeEnabled,
   checkpointCount,
@@ -134,6 +136,7 @@ export function useRoundSessionController({
         roundId: String(activeRound.id ?? "").trim(),
         roundName: context.roundName || String(activeRound.name ?? ""),
         postName: stationModeEnabled ? (context.stationPostName || String(activeRound.post ?? "")) : String(activeRound.post ?? ""),
+        attendanceLogId: stationModeEnabled ? activeShiftId : null,
         officerId: user?.uid ?? user?.email ?? null,
         officerName: context.officerName || actingOfficerName || user?.firstName || user?.email || "OPERADOR",
         startedAt: startedIso,
@@ -150,7 +153,7 @@ export function useRoundSessionController({
     } finally {
       isStartingSessionRef.current = false
     }
-  }, [actingOfficerName, activeRound, bulletinContext, checkpointCount, setSessionId, stationLabel, stationModeEnabled, stationPostName, supabase, user])
+  }, [actingOfficerName, activeRound, activeShiftId, bulletinContext, checkpointCount, setSessionId, stationLabel, stationModeEnabled, stationPostName, supabase, user])
 
   const finishRoundSession = useCallback(async (payload: FinishPayload) => {
     if (!activeSessionIdRef.current) return

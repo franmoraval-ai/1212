@@ -1,7 +1,7 @@
 "use client"
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
-import { Building2, Clock3, Loader2, LogIn, LogOut, RefreshCcw, UserRound } from "lucide-react"
+import { Building2, Clock3, KeyRound, Loader2, LogIn, LogOut, RefreshCcw, SmartphoneNfc, UserRound } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { fetchInternalApi } from "@/lib/internal-api"
 import { buildStationKey, resolveStationReference } from "@/lib/stations"
+import { extractNfcToken } from "@/lib/nfc"
 import { useSupabase, useUser } from "@/supabase"
 
 type ShiftHistoryEntry = {
@@ -63,6 +64,7 @@ type StationShiftContextValue = {
   stationProfileEnabled: boolean
   stationDeviceLabel: string
   stationProfileNotes: string
+  activeShiftId: string | null
   activeOfficerName: string
   shiftStartedAt: string | null
   attendanceModeAvailable: boolean
@@ -143,6 +145,10 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
   const [draftStationLabel, setDraftStationLabel] = useState(() => readStoredShift()?.stationLabel ?? "")
   const [draftOfficerId, setDraftOfficerId] = useState("")
   const [draftNotes, setDraftNotes] = useState("")
+  const [credentialMethod, setCredentialMethod] = useState<"pin" | "nfc">("pin")
+  const [draftCredential, setDraftCredential] = useState("")
+  const [nfcSupported, setNfcSupported] = useState(false)
+  const [nfcScanning, setNfcScanning] = useState(false)
   const [authorizedStations, setAuthorizedStations] = useState<AuthorizedStationProfile[]>([])
   const [shiftHistory, setShiftHistory] = useState<ShiftHistoryEntry[]>([])
   const [officerOptions, setOfficerOptions] = useState<ShiftOfficerOption[]>([])
@@ -151,6 +157,8 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
   const [loadingHistory, setLoadingHistory] = useState(false)
   const [isSubmittingShift, setIsSubmittingShift] = useState(false)
   const [shiftError, setShiftError] = useState<string | null>(null)
+  const [stationDeviceVerified, setStationDeviceVerified] = useState(false)
+  const [stationDeviceMessage, setStationDeviceMessage] = useState<string | null>(null)
   const [dismissedBlockedDialog, setDismissedBlockedDialog] = useState(false)
 
   const bootstrapStationLabel = useMemo(() => {
@@ -183,8 +191,9 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
   const stationProfileMessage = useMemo(() => {
     if (!stationProfile.isRegistered) return "Este puesto todavía no está registrado en L1 operativo. Pídalo en Centro Operativo."
     if (!stationProfile.isEnabled) return "Este puesto está pausado para L1 operativo. Reactívelo en Centro Operativo."
+    if (!stationDeviceVerified) return stationDeviceMessage || "Este celular no está vinculado al puesto."
     return null
-  }, [stationProfile.isEnabled, stationProfile.isRegistered])
+  }, [stationDeviceMessage, stationDeviceVerified, stationProfile.isEnabled, stationProfile.isRegistered])
   const hasNoAuthorizedStations = !loadingHistory && authorizedStations.length === 0
   const hasNoAssignableOfficers = !loadingHistory && !activeHistoryEntry && authorizedStations.length > 0 && officerOptions.length === 0
   const hasBlockingIssue = Boolean(stationProfileMessage) || hasNoAuthorizedStations || hasNoAssignableOfficers
@@ -305,6 +314,8 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
         history?: ShiftHistoryEntry[]
         activeShift?: ShiftHistoryEntry | null
         officers?: ShiftOfficerOption[]
+        stationDeviceVerified?: boolean
+        stationDeviceMessage?: string | null
         message?: string | null
         error?: string | null
       }
@@ -312,6 +323,8 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
         setAttendanceModeAvailable(false)
         setShiftHistory([])
         setOfficerOptions([])
+        setStationDeviceVerified(false)
+        setStationDeviceMessage(String(data.error ?? data.message ?? "No se pudo validar el celular del puesto."))
         setShiftError(String(data.error ?? data.message ?? "No se pudo cargar historial del puesto."))
         return
       }
@@ -319,6 +332,8 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
       setAttendanceModeAvailable(Boolean(data.attendanceModeAvailable))
       setShiftHistory(Array.isArray(data.history) ? data.history : [])
       setOfficerOptions(Array.isArray(data.officers) ? data.officers : [])
+      setStationDeviceVerified(Boolean(data.stationDeviceVerified))
+      setStationDeviceMessage(data.stationDeviceMessage ?? null)
       setShiftError(data.message ?? null)
 
       if (syncShiftState && data.attendanceModeAvailable) {
@@ -344,6 +359,10 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
       setLoadingHistory(false)
     }
   }, [isL1Operator, persistState, supabase, user?.assigned])
+
+  useEffect(() => {
+    setNfcSupported(typeof window !== "undefined" && "NDEFReader" in window)
+  }, [])
 
   useEffect(() => {
     if (!isL1Operator) return
@@ -384,6 +403,7 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
     setDraftStationLabel(payload.stationLabel)
     setDraftOfficerId("")
     setDraftNotes("")
+    setDraftCredential("")
     setDialogOpen(true)
   }, [effectiveStation.postName, effectiveStationLabel, persistState, shiftState?.stationLabel])
 
@@ -391,14 +411,56 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
     setDismissedBlockedDialog(false)
     setDraftStationLabel(effectiveStationLabel)
     setDraftOfficerId("")
+    setDraftCredential("")
     setDialogOpen(true)
     void refreshShiftHistory(effectiveStationLabel)
   }, [effectiveStationLabel, refreshShiftHistory])
+
+  const startShiftNfcScan = useCallback(async () => {
+    const NdefCtor = (window as unknown as {
+      NDEFReader?: new () => {
+        scan: () => Promise<void>
+        onreading: ((event: { serialNumber?: string; message?: { records?: Array<{ recordType?: string; data?: DataView }> } }) => void) | null
+        onreadingerror: (() => void) | null
+      }
+    }).NDEFReader
+    if (!NdefCtor) {
+      setShiftError("Este celular o navegador no permite lectura NFC.")
+      return
+    }
+
+    try {
+      setNfcScanning(true)
+      setCredentialMethod("nfc")
+      setDraftCredential("")
+      setShiftError(null)
+      const reader = new NdefCtor()
+      await reader.scan()
+      reader.onreading = (event) => {
+        const token = extractNfcToken(event)
+        if (!token) return
+        setDraftCredential(token)
+        setNfcScanning(false)
+        setShiftError("Credencial NFC leída. Confirme el relevo.")
+      }
+      reader.onreadingerror = () => {
+        setNfcScanning(false)
+        setShiftError("No se pudo leer la credencial NFC.")
+      }
+    } catch {
+      setNfcScanning(false)
+      setShiftError("No se pudo iniciar la lectura NFC.")
+    }
+  }, [])
 
   const startShift = useCallback(async () => {
     const stationLabel = (draftStationLabel || effectiveStationLabel).trim() || effectiveStationLabel
     if (!draftOfficerId.trim()) {
       setShiftError("Seleccione el oficial que entra al puesto.")
+      return
+    }
+    if (!draftCredential.trim()) {
+      setShiftError("Ingrese el PIN o lea la credencial NFC del oficial entrante.")
       return
     }
 
@@ -414,6 +476,8 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
           stationPostName: station.postName,
           officerUserId: draftOfficerId,
           notes: draftNotes,
+          credentialMethod,
+          credential: draftCredential,
         }),
       })
       const data = (await response.json()) as {
@@ -448,16 +512,21 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
       setAttendanceModeAvailable(Boolean(data.attendanceModeAvailable))
       setDraftOfficerId("")
       setDraftNotes("")
+      setDraftCredential("")
       setDialogOpen(false)
     } catch {
       setShiftError("No se pudo registrar la entrada del oficial.")
     } finally {
       setIsSubmittingShift(false)
     }
-  }, [draftNotes, draftOfficerId, draftStationLabel, effectiveStation.postName, effectiveStationLabel, persistState, supabase, user?.assigned])
+  }, [credentialMethod, draftCredential, draftNotes, draftOfficerId, draftStationLabel, effectiveStation.postName, effectiveStationLabel, persistState, supabase, user?.assigned])
 
   const endShift = useCallback(async () => {
     const stationLabel = effectiveStationLabel.trim() || effectiveStation.postName || draftStationLabel.trim()
+    if (!draftCredential.trim()) {
+      setShiftError("El oficial saliente debe confirmar con su PIN o credencial NFC.")
+      return
+    }
     setIsSubmittingShift(true)
     setShiftError(null)
     try {
@@ -469,6 +538,8 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
           stationPostName: effectiveStation.postName || stationLabel,
           activeShiftId: shiftState?.activeShiftId ?? null,
           notes: draftNotes,
+          credentialMethod,
+          credential: draftCredential,
         }),
       })
       const data = (await response.json()) as {
@@ -502,13 +573,15 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
       setAttendanceModeAvailable(Boolean(data.attendanceModeAvailable))
       setDraftNotes("")
       setDraftOfficerId("")
-      setDialogOpen(false)
+      setDraftCredential("")
+      setShiftError("Turno entregado. Identifique al oficial que recibe el puesto.")
+      setDialogOpen(true)
     } catch {
       setShiftError("No se pudo registrar la salida del oficial.")
     } finally {
       setIsSubmittingShift(false)
     }
-  }, [draftNotes, draftStationLabel, effectiveStation.postName, effectiveStationLabel, persistState, shiftState?.activeShiftId, supabase])
+  }, [credentialMethod, draftCredential, draftNotes, draftStationLabel, effectiveStation.postName, effectiveStationLabel, persistState, shiftState?.activeShiftId, supabase])
 
   const handleDialogOpenChange = useCallback((open: boolean) => {
     if (open) {
@@ -532,6 +605,7 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
     stationProfileEnabled: stationProfile.isEnabled,
     stationDeviceLabel: stationProfile.deviceLabel,
     stationProfileNotes: stationProfile.notes,
+    activeShiftId: shiftState?.activeShiftId ?? null,
     activeOfficerName: shiftState?.activeOfficerName || "",
     shiftStartedAt: shiftState?.shiftStartedAt ?? null,
     attendanceModeAvailable,
@@ -540,7 +614,7 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
     closeShiftDialog,
     updateShift,
     clearShift,
-  }), [attendanceModeAvailable, clearShift, closeShiftDialog, effectiveStation.key, effectiveStation.operationName, effectiveStation.postName, effectiveStationLabel, isL1Operator, openShiftDialog, shiftHistory, shiftState?.activeOfficerName, shiftState?.shiftStartedAt, stationProfile.deviceLabel, stationProfile.isEnabled, stationProfile.isRegistered, stationProfile.notes, updateShift])
+  }), [attendanceModeAvailable, clearShift, closeShiftDialog, effectiveStation.key, effectiveStation.operationName, effectiveStation.postName, effectiveStationLabel, isL1Operator, openShiftDialog, shiftHistory, shiftState?.activeOfficerName, shiftState?.activeShiftId, shiftState?.shiftStartedAt, stationProfile.deviceLabel, stationProfile.isEnabled, stationProfile.isRegistered, stationProfile.notes, updateShift])
 
   return (
     <StationShiftContext.Provider value={value}>
@@ -548,7 +622,7 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
 
       {isL1Operator ? (
         <Dialog open={shouldKeepDialogOpen} onOpenChange={handleDialogOpenChange}>
-          <DialogContent className="bg-black border-white/10 text-white max-w-md">
+          <DialogContent className="bg-black border-white/10 text-white max-w-md max-h-[92vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle className="text-sm font-black uppercase tracking-wider">Turno del puesto</DialogTitle>
               <DialogDescription className="text-[10px] text-white/60 uppercase">
@@ -599,7 +673,7 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
                 <p className="text-[10px] text-white/50 uppercase">El dispositivo queda amarrado al puesto para que el turno sea una sola acción.</p>
                 {stationProfile.deviceLabel ? <p className="text-[10px] text-cyan-200 uppercase">Dispositivo registrado: {stationProfile.deviceLabel}</p> : null}
                 {stationProfile.notes ? <p className="text-[10px] text-white/55">{stationProfile.notes}</p> : null}
-                {stationProfileMessage ? <p className="text-[10px] uppercase text-amber-300 font-black">{activeHistoryEntry ? `${stationProfileMessage} Puede cerrar el turno abierto, pero no iniciar uno nuevo.` : stationProfileMessage}</p> : null}
+                {stationProfileMessage ? <p className="text-[10px] uppercase text-amber-300 font-black">{stationProfileMessage}</p> : null}
                 {hasNoAuthorizedStations ? <p className="text-[10px] uppercase text-amber-300 font-black">Este oficial no tiene puestos autorizados activos.</p> : null}
               </div>
 
@@ -616,7 +690,7 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
               ) : (
                 <div className="space-y-1">
                   <Label className="text-[10px] uppercase font-black text-white/70">Oficial del puesto</Label>
-                  <Select value={draftOfficerId} onValueChange={setDraftOfficerId}>
+                  <Select value={draftOfficerId} onValueChange={(value) => { setDraftOfficerId(value); setDraftCredential("") }}>
                     <SelectTrigger className="bg-black/30 border-white/10 text-white">
                       <SelectValue placeholder="Seleccione un oficial L1" />
                     </SelectTrigger>
@@ -636,6 +710,56 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
                   {hasNoAssignableOfficers ? <p className="text-[10px] text-amber-300 uppercase">No hay oficiales L1 asignados a este puesto.</p> : null}
                 </div>
               )}
+
+              <div className="rounded border border-primary/25 bg-primary/5 p-3 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[10px] uppercase font-black text-white">Identidad del oficial</p>
+                    <p className="text-[10px] uppercase text-white/50">
+                      {activeHistoryEntry ? `${activeHistoryEntry.officerName} entrega el puesto` : `${selectedOfficer?.name || "El oficial entrante"} recibe el puesto`}
+                    </p>
+                  </div>
+                  <div className="flex gap-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={credentialMethod === "pin" ? "default" : "outline"}
+                      className="h-8 text-[10px] uppercase"
+                      onClick={() => { setCredentialMethod("pin"); setDraftCredential(""); setShiftError(null) }}
+                    >
+                      <KeyRound className="w-3.5 h-3.5 mr-1" /> PIN
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={credentialMethod === "nfc" ? "default" : "outline"}
+                      className="h-8 text-[10px] uppercase"
+                      disabled={!nfcSupported || nfcScanning}
+                      onClick={() => void startShiftNfcScan()}
+                    >
+                      {nfcScanning ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <SmartphoneNfc className="w-3.5 h-3.5 mr-1" />} NFC
+                    </Button>
+                  </div>
+                </div>
+
+                {credentialMethod === "pin" ? (
+                  <Input
+                    value={draftCredential}
+                    onChange={(event) => setDraftCredential(event.target.value.replace(/\D/g, "").slice(0, 8))}
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    placeholder="PIN de 4 a 8 dígitos"
+                    className="bg-black/40 border-white/10 text-center text-lg tracking-[0.35em]"
+                  />
+                ) : (
+                  <div className="rounded border border-white/10 bg-black/30 px-3 py-3 text-center">
+                    <p className="text-[10px] uppercase font-black text-cyan-200">
+                      {nfcScanning ? "Acerque la credencial NFC…" : draftCredential ? "Credencial NFC lista" : "Pulse NFC para leer la credencial"}
+                    </p>
+                  </div>
+                )}
+              </div>
 
               <div className="space-y-1">
                 <Label className="text-[10px] uppercase font-black text-white/70">Observaciones del turno</Label>
@@ -689,33 +813,21 @@ export function StationShiftProvider({ children }: { children: ReactNode }) {
                 <Button
                   type="button"
                   className="bg-primary text-black font-black uppercase"
-                  disabled={isSubmittingShift}
-                  onClick={() => {
-                    if (attendanceModeAvailable) {
-                      void endShift()
-                      return
-                    }
-                    clearShift()
-                  }}
+                  disabled={isSubmittingShift || !attendanceModeAvailable || !stationDeviceVerified || !draftCredential.trim()}
+                  onClick={() => void endShift()}
                 >
                   {isSubmittingShift ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <LogOut className="w-4 h-4 mr-2" />}
-                  {attendanceModeAvailable ? "Marcar salida" : "Cerrar local"}
+                  Entregar puesto
                 </Button>
               ) : (
                 <Button
                   type="button"
                   className="bg-primary text-black font-black uppercase"
-                  disabled={!draftOfficerId.trim() || isSubmittingShift || Boolean(stationProfileMessage)}
-                  onClick={() => {
-                    if (attendanceModeAvailable) {
-                      void startShift()
-                      return
-                    }
-                    updateShift({ stationLabel: effectiveStation.postName, activeOfficerName: selectedOfficer?.name ?? "" })
-                  }}
+                  disabled={!draftOfficerId.trim() || !draftCredential.trim() || isSubmittingShift || !attendanceModeAvailable || Boolean(stationProfileMessage)}
+                  onClick={() => void startShift()}
                 >
                   {isSubmittingShift ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <LogIn className="w-4 h-4 mr-2" />}
-                  {attendanceModeAvailable ? "Marcar entrada" : "Confirmar local"}
+                  Recibir puesto
                 </Button>
               )}
             </DialogFooter>
@@ -761,6 +873,7 @@ export function useStationShift() {
       stationProfileEnabled: false,
       stationDeviceLabel: "",
       stationProfileNotes: "",
+      activeShiftId: null,
       activeOfficerName: "",
       shiftStartedAt: null,
       attendanceModeAvailable: false,

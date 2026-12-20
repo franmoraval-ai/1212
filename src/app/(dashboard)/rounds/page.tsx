@@ -70,7 +70,7 @@ type RoundReportDetailContextResponse = {
 export default function RoundBulletinPage() {
   const { supabase, user } = useSupabase()
   const { isUserLoading } = useUser()
-  const { enabled: stationModeEnabled, stationLabel, stationPostName, stationOperationName, activeOfficerName, openShiftDialog } = useStationShift()
+  const { enabled: stationModeEnabled, stationLabel, stationPostName, stationOperationName, activeShiftId, activeOfficerName, openShiftDialog } = useStationShift()
   const { toast } = useToast()
   const searchParams = useSearchParams()
   const prefillRoundId = String(searchParams.get("roundId") ?? "").trim()
@@ -438,6 +438,7 @@ export default function RoundBulletinPage() {
     bulletinContext,
     stationLabel,
     stationPostName,
+    activeShiftId,
     actingOfficerName,
     stationModeEnabled,
     checkpointCount: checkpointState.length,
@@ -2015,6 +2016,7 @@ export default function RoundBulletinPage() {
         post_name: stationModeEnabled ? (context.stationPostName || String(activeRound.post ?? "")) : String(activeRound.post ?? ""),
         officer_id: user?.uid ?? null,
         officer_name: context.officerName || actingOfficerName,
+        attendance_log_id: stationModeEnabled ? activeShiftId : null,
         started_at: startedAt,
         ended_at: endedAt,
         status,
@@ -2041,6 +2043,7 @@ export default function RoundBulletinPage() {
             station_label: context.stationLabel || context.stationPostName || String(activeRound.post ?? ""),
             station_post_name: context.stationPostName || String(activeRound.post ?? ""),
             active_officer_name: context.officerName || actingOfficerName,
+            attendance_log_id: activeShiftId,
             session_user_email: user?.email ?? null,
           } : null,
           alerts,

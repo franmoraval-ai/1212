@@ -4,10 +4,14 @@ const {
   getAuthenticatedActorMock,
   isOfficerAuthorizedForStationMock,
   loadStationProfileForStationMock,
+  validateStationDeviceMock,
+  loadActiveStationShiftMock,
 } = vi.hoisted(() => ({
   getAuthenticatedActorMock: vi.fn(),
   isOfficerAuthorizedForStationMock: vi.fn(),
   loadStationProfileForStationMock: vi.fn(),
+  validateStationDeviceMock: vi.fn(),
+  loadActiveStationShiftMock: vi.fn(),
 }))
 
 vi.mock("@/lib/server-auth", () => ({
@@ -21,6 +25,14 @@ vi.mock("@/lib/station-officer-authorizations", () => ({
 vi.mock("@/lib/station-profiles", () => ({
   loadStationProfileForStation: loadStationProfileForStationMock,
   isStationProfilesSchemaMissing: (message: string) => String(message ?? "").toLowerCase().includes("station_profiles"),
+}))
+
+vi.mock("@/lib/station-devices", () => ({
+  validateStationDevice: validateStationDeviceMock,
+}))
+
+vi.mock("@/lib/active-station-shift", () => ({
+  loadActiveStationShift: loadActiveStationShiftMock,
 }))
 
 import { POST } from "@/app/api/rounds/sessions/start/route"
@@ -122,6 +134,8 @@ function createRoundsAdminStub() {
 describe("/api/rounds/sessions/start", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    validateStationDeviceMock.mockResolvedValue({ ok: true, status: 200, error: null, device: { id: "device-1", operationCatalogId: "catalog-1", deviceLabel: "CELULAR PAVAS", isEnabled: true } })
+    loadActiveStationShiftMock.mockResolvedValue({ shift: { id: "shift-1", officerUserId: "officer-1", officerName: "Oficial Uno", stationDeviceId: "device-1", checkInAt: "2026-04-01T14:00:00.000Z" }, error: null })
   })
 
   it("returns 503 when station authorization schema is missing for L1", async () => {
@@ -190,6 +204,7 @@ describe("/api/rounds/sessions/start", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         roundId: "round-1",
+        attendanceLogId: "shift-1",
         checkpointsTotal: 7,
         startedAt: "2026-04-01T15:10:00.000Z",
       }),
@@ -202,8 +217,11 @@ describe("/api/rounds/sessions/start", () => {
       round_id: "round-1",
       round_name: "Ronda Pavas",
       post_name: "Casa Pavas",
-      officer_id: "auth-l1",
-      officer_name: "Oficial L1",
+      officer_id: "officer-1",
+      officer_name: "Oficial Uno",
+      attendance_log_id: "shift-1",
+      station_device_id: "device-1",
+      device_user_id: "auth-l1",
       status: "in_progress",
       checkpoints_total: 7,
       checkpoints_completed: 0,

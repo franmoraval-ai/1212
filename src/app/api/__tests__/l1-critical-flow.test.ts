@@ -20,12 +20,18 @@ const {
   isOfficerAuthorizedForStationMock,
   loadAuthorizedOfficersForStationMock,
   loadStationProfileForStationMock,
+  validateStationDeviceMock,
+  verifyOfficerShiftCredentialMock,
+  loadActiveStationShiftMock,
 } = vi.hoisted(() => ({
   getAuthenticatedActorMock: vi.fn(),
   isDirectorMock: vi.fn((actor: { roleLevel?: number } | null) => Number(actor?.roleLevel ?? 0) >= 4),
   isOfficerAuthorizedForStationMock: vi.fn(),
   loadAuthorizedOfficersForStationMock: vi.fn(),
   loadStationProfileForStationMock: vi.fn(),
+  validateStationDeviceMock: vi.fn(),
+  verifyOfficerShiftCredentialMock: vi.fn(),
+  loadActiveStationShiftMock: vi.fn(),
 }))
 
 vi.mock("@/lib/server-auth", () => ({
@@ -41,6 +47,14 @@ vi.mock("@/lib/station-officer-authorizations", () => ({
 vi.mock("@/lib/station-profiles", () => ({
   loadStationProfileForStation: loadStationProfileForStationMock,
   isStationProfilesSchemaMissing: (message: string) => String(message ?? "").toLowerCase().includes("station_profiles"),
+}))
+
+vi.mock("@/lib/station-devices", () => ({ validateStationDevice: validateStationDeviceMock }))
+vi.mock("@/lib/shift-credentials", () => ({ verifyOfficerShiftCredential: verifyOfficerShiftCredentialMock }))
+vi.mock("@/lib/active-station-shift", () => ({ loadActiveStationShift: loadActiveStationShiftMock }))
+vi.mock("@/lib/auth-rate-limit", () => ({
+  readAuthRateLimitConfig: () => ({ enabled: false, limit: 6, windowMs: 300000 }),
+  consumeAuthRateLimit: vi.fn(),
 }))
 
 import { POST as createShift } from "@/app/api/shifts/route"
@@ -137,10 +151,22 @@ function setupL1Auth(adminClient: unknown) {
     status: 200,
   })
   isOfficerAuthorizedForStationMock.mockResolvedValue({ ok: true, isAuthorized: true, source: "station_officer_authorizations" })
-  loadStationProfileForStationMock.mockResolvedValue(null)
-  loadAuthorizedOfficersForStationMock.mockResolvedValue([
-    { userId: "local-l1-smoke", name: "Oficial", email: "oficial@demo.test" },
-  ])
+  loadStationProfileForStationMock.mockResolvedValue({
+    ok: true,
+    error: null,
+    record: { id: "profile-1", operationCatalogId: "catalog-1", catalogIsActive: true, isEnabled: true },
+  })
+  loadAuthorizedOfficersForStationMock.mockResolvedValue({
+    rows: [{ id: "local-l1-smoke", name: "Oficial", email: "oficial@demo.test" }],
+    error: null,
+    source: "catalog",
+  })
+  validateStationDeviceMock.mockResolvedValue({ ok: true, status: 200, error: null, device: { id: "device-1" } })
+  verifyOfficerShiftCredentialMock.mockResolvedValue({ ok: true, status: 200, error: null, method: "pin" })
+  loadActiveStationShiftMock.mockResolvedValue({
+    shift: { id: "shift-1", officerUserId: "local-l1-smoke", officerName: "Oficial", stationDeviceId: "device-1" },
+    error: null,
+  })
 }
 
 // ── Tests ────────────────────────────────────────────────────────────
@@ -164,6 +190,8 @@ describe("L1 Critical Flow Smoke Tests", () => {
         stationPostName: "Casa Pavas",
         officerUserId: "local-l1-smoke",
         officerName: "Oficial",
+        credentialMethod: "pin",
+        credential: "1234",
       }),
     )
 
@@ -184,6 +212,7 @@ describe("L1 Critical Flow Smoke Tests", () => {
         stationLabel: "BCR | Casa Pavas",
         officerName: "Oficial",
         postName: "Casa Pavas",
+        attendanceLogId: "shift-1",
       }),
     )
 
@@ -201,6 +230,7 @@ describe("L1 Critical Flow Smoke Tests", () => {
         id: "report-smoke-1",
         round_name: "Ronda Norte",
         post_name: "Casa Pavas",
+        attendance_log_id: "shift-1",
         status: "COMPLETA",
         checkpoints: [{ name: "Punto 1", scanned: true }],
       }),
@@ -209,10 +239,10 @@ describe("L1 Critical Flow Smoke Tests", () => {
     expect(response.status).toBe(200)
     const body = (await response.json()) as Record<string, unknown>
     expect(body).toMatchObject({ ok: true })
-    // The route must stamp the authenticated actor uid on the inserted row
+    // The route must stamp the officer from the active station shift.
     const reportInsert = admin.inserts.find((i) => i.table === "round_reports")
     expect(reportInsert).toBeDefined()
-    expect((reportInsert?.values as Record<string, unknown>)?.officer_id).toBe("auth-l1-smoke")
+    expect((reportInsert?.values as Record<string, unknown>)?.officer_id).toBe("local-l1-smoke")
   })
 
   it("Step 4 — L1 officer reports an incident", async () => {

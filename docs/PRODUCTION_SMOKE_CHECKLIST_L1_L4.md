@@ -5,6 +5,8 @@ Objetivo: validar en menos de 10 minutos que el stack operativo L1/L4 sigue sano
 URL base: `https://hoseguridad.com`
 
 ## Precondiciones
+- Haber aplicado `20261103_add_auth_rate_limit_buckets.sql` y `zz_20261220_add_station_device_handoffs.sql`.
+- Tener `AUTH_RATE_LIMIT_HMAC_SECRET` configurado con al menos 32 caracteres en producción.
 - Tener 1 usuario L4 activo.
 - Tener 1 usuario L1 activo con:
   - base asignada válida
@@ -13,6 +15,7 @@ URL base: `https://hoseguridad.com`
 - Tener al menos 1 puesto activo en `Operaciones` con:
   - registro L1 operativo creado
   - `L1 activo`
+  - celular corporativo vinculado desde el propio dispositivo
 - Tener al menos 1 ronda activa asociada a ese puesto.
 
 ## Paso 1: Acceso público
@@ -28,9 +31,9 @@ URL base: `https://hoseguridad.com`
    Resultado esperado: entra al dashboard sin rebote al login.
 2. Ir a `Operaciones`.
    Resultado esperado: lista de operaciones carga sin banner de error.
-3. En el puesto objetivo, abrir acción `L1`.
-   Resultado esperado: dialog muestra estado, etiqueta de dispositivo y notas.
-4. Guardar el perfil L1 operativo del puesto sin cambiar datos.
+3. En el celular corporativo, abrir el puesto objetivo y la acción `L1`.
+   Resultado esperado: el diálogo muestra estado, etiqueta y vínculo del dispositivo.
+4. Pulsar `Vincular este celular` y guardar el perfil L1 operativo.
    Resultado esperado: confirma guardado y cierra sin error.
 5. En el mismo puesto, abrir `Oficiales`.
    Resultado esperado: lista de oficiales autorizables carga.
@@ -46,7 +49,7 @@ URL base: `https://hoseguridad.com`
     Resultado esperado: se ven tarjetas de puestos activos, quién está en rol, operaciones activas y horas laboradas.
 
 ## Paso 3: Validación L1
-1. Cerrar sesión L4 e ingresar con usuario L1 de prueba.
+1. En el mismo celular vinculado, cerrar sesión L4 e ingresar con la cuenta operativa L1.
    Resultado esperado: aterriza en `/station` (`Puesto Activo`).
 2. Verificar tarjeta principal de puesto.
    Resultado esperado:
@@ -60,6 +63,7 @@ URL base: `https://hoseguridad.com`
    - no aparece mensaje de puesto no autorizado
 4. Iniciar turno.
    Resultado esperado:
+   - solicita PIN o NFC del oficial entrante
    - el oficial queda visible como activo
    - no oscila `entra/sale`
    - no aparece error 403/503
@@ -68,15 +72,16 @@ URL base: `https://hoseguridad.com`
    - solo se ven rondas del puesto actual
    - si falta contexto operativo, aparece aviso claro y no lista rondas ajenas
 6. Iniciar una ronda activa del puesto.
-   Resultado esperado: sesión inicia sin error de autorización o de perfil L1.
+   Resultado esperado: sesión inicia a nombre del oficial activo, no de la cuenta del celular.
 7. Ir a `Libro de Turno`.
    Resultado esperado:
    - muestra turno activo del puesto consultado
    - el oficial en rol coincide con el que inició turno
 8. Regresar a `Puesto Activo` y cerrar turno.
    Resultado esperado:
+   - solicita PIN o NFC del oficial saliente
    - el turno se cierra sin error
-   - historial se refresca
+   - el panel queda listo para identificar al oficial entrante
 
 ## Paso 4: Validación IA y control de armas
 1. Ingresar otra vez con L4 o L2 autorizado.
@@ -93,6 +98,8 @@ Marcar la publicación como sana solo si:
 - L4 puede guardar autorizaciones por puesto
 - L4 puede guardar puestos por oficial
 - L1 puede abrir y cerrar turno
+- sólo el celular vinculado puede operar el puesto
+- PIN/NFC identifica al oficial entrante y saliente
 - L1 puede iniciar ronda del puesto correcto
 - Libro de Turno refleja oficial y puesto correctos
 - asistente IA crea nota interna
