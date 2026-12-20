@@ -48,6 +48,13 @@ firestore-debug.log
 # migration state
 supabase/.migrations-applied.json
 
+# Supabase CLI local state
+supabase/.temp/
+
+# Local presentation exports and screen recordings
+/presentacion/
+/videos/
+
 # temporary UI smoke user artifacts
 scripts/tmp-ui-session-users.json
 scripts/tmp-ui-l2-l3-session-users.json
