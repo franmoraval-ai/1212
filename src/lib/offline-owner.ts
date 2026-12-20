@@ -40,12 +40,14 @@ export function setOfflineOwner(userId: string | null | undefined) {
 export async function getVerifiedOfflineOwner(supabase: SupabaseClient) {
   const context = readContext()
   if (!context.userId) return null
+  const isOffline = typeof window !== "undefined" && !window.navigator.onLine
   try {
     const { data } = await supabase.auth.getSession()
     const sessionUserId = String(data.session?.user?.id ?? "").trim()
-    return sessionUserId === context.userId ? context : null
+    if (sessionUserId) return sessionUserId === context.userId ? context : null
+    return isOffline ? context : null
   } catch {
-    return null
+    return isOffline ? context : null
   }
 }
 

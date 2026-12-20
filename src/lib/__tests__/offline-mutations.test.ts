@@ -63,6 +63,26 @@ describe("offline mutations", () => {
     expect(getQueuedOfflineMutationsByTable("incidents")).toHaveLength(1)
   })
 
+  it("queues a new mutation when an offline session refresh has no session", async () => {
+    const supabase = {
+      auth: {
+        getSession: vi.fn(async () => ({
+          data: { session: null },
+          error: { name: "AuthRetryableFetchError" },
+        })),
+      },
+    } as never
+
+    const result = await runMutationWithOffline(supabase, {
+      table: "incidents",
+      action: "insert",
+      payload: { id: "offline-refresh-incident", description: "Novedad offline" },
+    })
+
+    expect(result).toMatchObject({ ok: true, queued: true })
+    expect(getQueuedOfflineMutationsByTable("incidents")).toHaveLength(1)
+  })
+
   it("allows the same insert again after the dedupe window expires", async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date("2026-04-01T11:00:00.000Z"))
@@ -225,5 +245,59 @@ describe("offline mutations", () => {
       expect.objectContaining({ method: "POST" })
     )
     expect(fromMock).not.toHaveBeenCalled()
+  })
+
+  it("keeps an offline supervision isolated across A-B-A and syncs it only as its owner", async () => {
+    await runMutationWithOffline(offlineSupabase(), {
+      table: "supervisions",
+      action: "insert",
+      endpoint: "/api/supervisions",
+      payload: { id: "supervision-owner-a", operation_name: "OPERACION A" },
+    })
+
+    setOffline(false)
+    setOfflineOwner("auth-user-2")
+    const userBSupabase = {
+      auth: { getSession: vi.fn(async () => ({ data: { session: { user: { id: "auth-user-2" } } } })) },
+    } as never
+
+    expect(getQueuedOfflineMutationsByTable("supervisions")).toHaveLength(0)
+    await expect(flushOfflineMutations(userBSupabase)).resolves.toMatchObject({ synced: 0, pending: 0 })
+    expect(fetchInternalApiMock).not.toHaveBeenCalled()
+
+    setOfflineOwner("auth-user-1")
+    fetchInternalApiMock.mockResolvedValue(new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }))
+    const userASupabase = {
+      auth: { getSession: vi.fn(async () => ({ data: { session: { user: { id: "auth-user-1" } } } })) },
+    } as never
+
+    await expect(flushOfflineMutations(userASupabase)).resolves.toMatchObject({ synced: 1, pending: 0 })
+    expect(fetchInternalApiMock).toHaveBeenCalledTimes(1)
+    expect(getQueuedOfflineMutationsByTable("supervisions")).toHaveLength(0)
+  })
+
+  it("retains a supervision after a transient synchronization failure", async () => {
+    await runMutationWithOffline(offlineSupabase(), {
+      table: "supervisions",
+      action: "insert",
+      endpoint: "/api/supervisions",
+      payload: { id: "supervision-retry", operation_name: "OPERACION RETRY" },
+    })
+
+    setOffline(false)
+    fetchInternalApiMock.mockResolvedValue(new Response(JSON.stringify({ error: "Service unavailable" }), {
+      status: 503,
+      headers: { "Content-Type": "application/json" },
+    }))
+    const supabase = {
+      auth: { getSession: vi.fn(async () => ({ data: { session: { user: { id: "auth-user-1" } } } })) },
+    } as never
+
+    await expect(flushOfflineMutations(supabase)).resolves.toMatchObject({ synced: 0, failed: 1, pending: 1 })
+    expect(getQueuedOfflineMutationsByTable("supervisions")).toHaveLength(1)
+    expect(getQueuedOfflineMutationsByTable("supervisions")[0]?.attempts).toBe(1)
   })
 })

@@ -58,6 +58,28 @@ describe("offline round session ops", () => {
     expect(getOfflineRoundSessionQueueSize()).toBe(1)
   })
 
+  it("queues a round start when an offline session refresh has no session", async () => {
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false })
+    const supabase = {
+      auth: {
+        getSession: vi.fn(async () => ({
+          data: { session: null },
+          error: { name: "AuthRetryableFetchError" },
+        })),
+        refreshSession: vi.fn(async () => ({ data: { session: null }, error: null })),
+      },
+    } as unknown as Parameters<typeof startRoundSessionWithOffline>[0]
+
+    const result = await startRoundSessionWithOffline(supabase, {
+      roundId: "round-refresh-error",
+      startedAt: "2026-03-31T10:00:00.000Z",
+      checkpointsTotal: 1,
+    })
+
+    expect(result).toMatchObject({ ok: true, queued: true })
+    expect(getOfflineRoundSessionQueueSize()).toBe(1)
+  })
+
   it("queues checkpoint events against a local offline session", async () => {
     const supabase = createSupabaseStub()
     const localSessionId = createOfflineRoundSessionId()
