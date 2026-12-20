@@ -12,13 +12,6 @@ import { useToast } from "@/hooks/use-toast"
 import { mapPasswordProviderError, validateStrongPassword } from "@/lib/password-policy"
 import { getDefaultDashboardRoute } from "@/lib/default-dashboard-route"
 
-const ALLOWED_EMAIL_DOMAINS = ["gmail.com", "hoseguridacr.com", "hoseguridad.com"]
-
-const isAllowedDomain = (email: string) => {
-  const domain = email.toLowerCase().split("@")[1] ?? ""
-  return ALLOWED_EMAIL_DOMAINS.includes(domain)
-}
-
 export default function LoginPage() {
   const [isRecoveryMode, setIsRecoveryMode] = useState(false)
   const [hasCheckedRecoveryLink, setHasCheckedRecoveryLink] = useState(false)
@@ -77,16 +70,6 @@ export default function LoginPage() {
     setLoading(true)
 
     const normalizedEmail = email.trim().toLowerCase()
-
-    if (normalizedEmail && !isAllowedDomain(normalizedEmail)) {
-      toast({
-        title: "ACCESO DENEGADO",
-        description: "Dominios permitidos: gmail.com, hoseguridacr.com, hoseguridad.com.",
-        variant: "destructive"
-      })
-      setLoading(false)
-      return
-    }
 
     try {
       const response = await fetch("/api/auth/login", {
@@ -194,15 +177,6 @@ export default function LoginPage() {
       return
     }
 
-    if (!isAllowedDomain(email)) {
-      toast({
-        title: "ACCESO DENEGADO",
-        description: "Dominios permitidos: gmail.com, hoseguridacr.com, hoseguridad.com.",
-        variant: "destructive"
-      })
-      return
-    }
-
     setLoading(true)
     try {
       const redirectTo = typeof window !== "undefined"
@@ -265,7 +239,7 @@ export default function LoginPage() {
             <Input 
               id="email" 
               type="email" 
-              placeholder="USUARIO@GMAIL.COM" 
+              placeholder="CORREO ASOCIADO A SU CUENTA"
               required
               className="bg-black/50 border-white/10 h-14 text-white font-bold uppercase focus:border-[#F59E0B] transition-colors"
               value={email}

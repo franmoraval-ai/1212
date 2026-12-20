@@ -53,6 +53,22 @@ describe("password recovery flow", () => {
     })
   })
 
+  it("requests recovery for an account with a corporate email domain", async () => {
+    const response = await recoverPost(new Request("https://hoseguridad.com/api/auth/recover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "contacto@cliente.example",
+        redirectTo: "https://hoseguridad.com/auth/callback",
+      }),
+    }))
+
+    expect(response.status).toBe(200)
+    expect(resetPasswordForEmailMock).toHaveBeenCalledWith("contacto@cliente.example", {
+      redirectTo: "https://hoseguridad.com/auth/callback",
+    })
+  })
+
   it("exchanges the callback code and opens the recovery form", async () => {
     const response = await callbackGet(new Request(
       "https://hoseguridad.com/auth/callback?code=recovery-code&next=%2Flogin%3Frecovery%3D1",

@@ -5,8 +5,6 @@ import { consumeAuthRateLimit, readAuthRateLimitConfig } from "@/lib/auth-rate-l
 import { logSecurityEvent } from "@/lib/security-telemetry"
 import { createClient as createSessionClient } from "@/lib/supabase-server"
 
-const ALLOWED_EMAIL_DOMAINS = ["gmail.com", "hoseguridacr.com", "hoseguridad.com"]
-
 function getDomain(email: string) {
   return email.toLowerCase().split("@")[1] ?? ""
 }
@@ -56,10 +54,6 @@ export async function POST(request: Request) {
           }
         )
       }
-    }
-
-    if (!ALLOWED_EMAIL_DOMAINS.includes(getDomain(email))) {
-      return NextResponse.json({ error: "Dominio de correo no permitido." }, { status: 400 })
     }
 
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL

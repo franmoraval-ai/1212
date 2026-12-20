@@ -82,6 +82,26 @@ describe("/api/auth/login telemetry", () => {
     expect(findSecurityEvent(errorSpy.mock.calls, "auth.login.provider_rejected")).toBeNull()
   })
 
+  it("allows an existing account to authenticate with a corporate email domain", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      access_token: "access-token",
+      refresh_token: "refresh-token",
+      user: { id: "external-client-user" },
+    }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const response = await loginPost(createLoginRequest("contacto@cliente.example"))
+
+    expect(response.status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://supabase.example.test/auth/v1/token?grant_type=password",
+      expect.objectContaining({ method: "POST" })
+    )
+  })
+
   it("emits error telemetry when provider rejects login with 5xx", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined)
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined)

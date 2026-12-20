@@ -10,7 +10,7 @@ const routeMinLevel: Array<{ prefix: string; level: number }> = [
   { prefix: "/data-center", level: 4 },
   { prefix: "/personnel", level: 4 },
   { prefix: "/operations", level: 3 },
-  { prefix: "/weapons", level: 3 },
+  { prefix: "/weapons", level: 2 },
   { prefix: "/auditoria-gerencial", level: 3 },
   { prefix: "/supervision-findings", level: 2 },
   { prefix: "/supervision-agrupada", level: 2 },
