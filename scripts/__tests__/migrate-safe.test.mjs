@@ -60,19 +60,23 @@ async function runCli(url, fixture) {
   })
 }
 
-beforeAll(async () => {
-  await adminSql(`create role ${sqlIdentifier(ROLE)} login password '${PASSWORD}' nosuperuser nocreatedb nocreaterole noinherit; grant ${sqlIdentifier(ROLE)} to postgres;`)
-}, 120_000)
+const describeLocalPostgres = process.env.RUN_LOCAL_POSTGRES_INTEGRATION === "1"
+  ? describe.sequential
+  : describe.skip
 
-afterAll(async () => {
-  for (const database of databases) {
-    await adminSql(`select pg_terminate_backend(pid) from pg_stat_activity where datname = '${database}' and pid <> pg_backend_pid(); drop database if exists ${sqlIdentifier(database)};`)
-  }
-  await adminSql(`revoke ${sqlIdentifier(ROLE)} from postgres; drop role if exists ${sqlIdentifier(ROLE)};`)
-  for (const directory of fixtureDirectories) await fs.rm(directory, { recursive: true, force: true })
-}, 120_000)
+describeLocalPostgres("migrate-safe integration", () => {
+  beforeAll(async () => {
+    await adminSql(`create role ${sqlIdentifier(ROLE)} login password '${PASSWORD}' nosuperuser nocreatedb nocreaterole noinherit; grant ${sqlIdentifier(ROLE)} to postgres;`)
+  }, 120_000)
 
-describe.sequential("migrate-safe integration", () => {
+  afterAll(async () => {
+    for (const database of databases) {
+      await adminSql(`select pg_terminate_backend(pid) from pg_stat_activity where datname = '${database}' and pid <> pg_backend_pid(); drop database if exists ${sqlIdentifier(database)};`)
+    }
+    await adminSql(`revoke ${sqlIdentifier(ROLE)} from postgres; drop role if exists ${sqlIdentifier(ROLE)};`)
+    for (const directory of fixtureDirectories) await fs.rm(directory, { recursive: true, force: true })
+  }, 120_000)
+
   it("rejects a changed checksum without altering data or history", async () => {
     const { url } = await createDatabase("checksum")
     const fixtureName = `generated-checksum-${randomBytes(5).toString("hex")}`
