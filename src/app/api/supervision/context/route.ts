@@ -22,6 +22,16 @@ function resolveReportsLimit(value: string | null) {
   return Math.min(parsed, MAX_REPORTS_LIMIT)
 }
 
+function resolveReportsCursor(url: URL) {
+  const createdAt = String(url.searchParams.get("cursorCreatedAt") ?? "").trim()
+  const id = String(url.searchParams.get("cursorId") ?? "").trim()
+  if (!createdAt && !id) return null
+  if (!createdAt || !id || !Number.isFinite(new Date(createdAt).getTime()) || !/^[0-9a-f-]{36}$/i.test(id)) {
+    return { error: "Cursor de supervisiones no válido." } as const
+  }
+  return { createdAt: new Date(createdAt).toISOString(), id } as const
+}
+
 function camelizeRow(row: Record<string, unknown>) {
   const out: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(row)) {
@@ -102,6 +112,10 @@ export async function GET(request: Request) {
     const includeWeaponsCatalog = url.searchParams.get("includeWeaponsCatalog") !== "0"
     const includeOfficerDirectory = url.searchParams.get("includeOfficerDirectory") === "1"
     const reportsLimit = resolveReportsLimit(url.searchParams.get("reportsLimit"))
+    const reportsCursor = resolveReportsCursor(url)
+    if (reportsCursor && "error" in reportsCursor) {
+      return NextResponse.json({ error: reportsCursor.error }, { status: 400 })
+    }
     const client = createRequestSupabaseClient(bearerToken)
     const reportsClient = admin
     const needsVisibilityScope = includeReports || Boolean(id) || ids.length > 0
@@ -136,10 +150,17 @@ export async function GET(request: Request) {
       let query = reportsClient
         .from("supervisions")
         .select(selectClause)
+
+      if (reportsCursor) {
+        query = query.or(`created_at.lt.${reportsCursor.createdAt},and(created_at.eq.${reportsCursor.createdAt},id.lt.${reportsCursor.id})`)
+      }
+
+      query = query
         .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
 
       if (reportsLimit) {
-        query = query.limit(reportsLimit)
+        query = query.limit(reportsLimit + 1)
       }
 
       return query
@@ -290,8 +311,15 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: reportsError.message ?? "No se pudo cargar supervisión." }, { status: 500 })
     }
 
-    const visibleReports = Array.isArray(reportsData)
-      ? reportsData.filter((row) => canViewSupervisionRecord(actor, managedTeamScope, row as unknown as Record<string, unknown>, actorScopes))
+    const reportCandidates = Array.isArray(reportsData) ? reportsData : []
+    const hasMoreReports = includeReports && reportCandidates.length > reportsLimit
+    const reportPage = hasMoreReports ? reportCandidates.slice(0, reportsLimit) : reportCandidates
+    const lastReport = reportPage.at(-1) as Record<string, unknown> | undefined
+    const nextReportsCursor = hasMoreReports && lastReport?.created_at && lastReport?.id
+      ? { createdAt: String(lastReport.created_at), id: String(lastReport.id) }
+      : null
+    const visibleReports = includeReports
+      ? reportPage.filter((row) => canViewSupervisionRecord(actor, managedTeamScope, row as unknown as Record<string, unknown>, actorScopes))
       : []
 
     timings.visibleReportsRows = visibleReports.length
@@ -299,6 +327,8 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       reports: visibleReports.map((row) => camelizeRow(row as unknown as Record<string, unknown>)),
+      hasMoreReports,
+      nextReportsCursor,
       operationCatalog: Array.isArray(operationsResult?.data) ? operationsResult.data.map((row) => normalizeOperationCatalog(row as unknown as Record<string, unknown>)) : [],
       weaponsCatalog: Array.isArray(weaponsResult?.data) ? weaponsResult.data.map((row) => normalizeWeapon(row as unknown as Record<string, unknown>)) : [],
       officerDirectory: Array.isArray(officersResult?.data)

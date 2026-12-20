@@ -37,11 +37,13 @@ type SupervisionContextResponse = {
   operationCatalog?: OperationCatalogRow[]
   weaponsCatalog?: WeaponCatalogRow[]
   officerDirectory?: SupervisionOfficerDirectoryRow[]
+  hasMoreReports?: boolean
+  nextReportsCursor?: { createdAt: string; id: string } | null
   error?: string
 }
 
-const CACHE_KEY = "ho_supervision_context_cache_v3"
-const SUPERVISION_REPORTS_LIMIT = 300
+const CACHE_KEY_PREFIX = "ho_supervision_context_cache_v4"
+const SUPERVISION_REPORTS_LIMIT = 100
 
 type SupervisionCache = {
   operationCatalog: OperationCatalogRow[]
@@ -49,10 +51,14 @@ type SupervisionCache = {
   officerDirectory: SupervisionOfficerDirectoryRow[]
 }
 
-function readCache(): SupervisionCache | null {
+function getCacheKey(userId: string) {
+  return `${CACHE_KEY_PREFIX}:${encodeURIComponent(userId)}`
+}
+
+function readCache(userId: string): SupervisionCache | null {
   if (typeof window === "undefined") return null
   try {
-    const raw = window.localStorage.getItem(CACHE_KEY)
+    const raw = window.localStorage.getItem(getCacheKey(userId))
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<SupervisionCache>
     if (!Array.isArray(parsed.operationCatalog)) return null
@@ -64,10 +70,10 @@ function readCache(): SupervisionCache | null {
   } catch { return null }
 }
 
-function writeCache(catalog: OperationCatalogRow[], weapons: WeaponCatalogRow[], officers: SupervisionOfficerDirectoryRow[]) {
+function writeCache(userId: string, catalog: OperationCatalogRow[], weapons: WeaponCatalogRow[], officers: SupervisionOfficerDirectoryRow[]) {
   if (typeof window === "undefined") return
   try {
-    window.localStorage.setItem(CACHE_KEY, JSON.stringify({ operationCatalog: catalog, weaponsCatalog: weapons, officerDirectory: officers }))
+    window.localStorage.setItem(getCacheKey(userId), JSON.stringify({ operationCatalog: catalog, weaponsCatalog: weapons, officerDirectory: officers }))
   } catch { /* ignore */ }
 }
 
@@ -85,8 +91,12 @@ export function useSupervisionContext() {
   const [optimisticReports, setOptimisticReports] = useState<Record<string, unknown>[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [reportsLoading, setReportsLoading] = useState(false)
+  const [loadingMoreReports, setLoadingMoreReports] = useState(false)
+  const [hasMoreReports, setHasMoreReports] = useState(false)
+  const [nextReportsCursor, setNextReportsCursor] = useState<SupervisionContextResponse["nextReportsCursor"]>(null)
   const [error, setError] = useState<Error | null>(null)
   const hasCachedRef = useRef(false)
+  const userId = String(user?.uid ?? "").trim()
 
   const mapQueuedReports = useCallback(
     (items: Array<OfflineMutation & { payload: Record<string, unknown> | Record<string, unknown>[] | undefined }>) => items
@@ -113,7 +123,14 @@ export function useSupervisionContext() {
 
   // Hydrate catalogs from cache on mount
   useEffect(() => {
-    const cached = readCache()
+    hasCachedRef.current = false
+    setData(EMPTY_STATE)
+    setOptimisticReports([])
+    setError(null)
+    setHasMoreReports(false)
+    setNextReportsCursor(null)
+    if (!userId) return
+    const cached = readCache(userId)
     if (cached) {
       setData((prev) => ({
         ...prev,
@@ -123,7 +140,7 @@ export function useSupervisionContext() {
       }))
       hasCachedRef.current = true
     }
-  }, [])
+  }, [userId])
 
   const reload = useCallback(async (withLoading = false) => {
     if (!user) {
@@ -139,12 +156,23 @@ export function useSupervisionContext() {
     setError(null)
 
     try {
-      const response = await fetchInternalApi(
+      const catalogRequest = fetchInternalApi(
         supabase,
         "/api/supervision/context?includeReports=0&includeOperationCatalog=1&includeWeaponsCatalog=1&includeOfficerDirectory=1",
         { method: "GET", cache: "no-store" },
         { refreshIfMissingToken: false, retryOnUnauthorized: false }
       )
+      const reportsRequest = fetchInternalApi(
+        supabase,
+        `/api/supervision/context?includeReports=1&includeOperationCatalog=0&includeWeaponsCatalog=0&reportsLimit=${SUPERVISION_REPORTS_LIMIT}`,
+        { method: "GET", cache: "no-store" },
+        { refreshIfMissingToken: false, retryOnUnauthorized: false }
+      ).then(
+        (reportsResponse) => ({ reportsResponse, requestError: null as unknown }),
+        (requestError: unknown) => ({ reportsResponse: null, requestError })
+      )
+
+      const response = await catalogRequest
       const body = (await response.json().catch(() => ({}))) as SupervisionContextResponse
 
       if (!response.ok) {
@@ -164,15 +192,14 @@ export function useSupervisionContext() {
         officerDirectory: freshOfficers,
       }))
       hasCachedRef.current = true
-      writeCache(freshCatalog, freshWeapons, freshOfficers)
+      writeCache(userId, freshCatalog, freshWeapons, freshOfficers)
       setIsLoading(false)
 
-      const reportsResponse = await fetchInternalApi(
-        supabase,
-        `/api/supervision/context?includeReports=1&includeOperationCatalog=0&includeWeaponsCatalog=0&reportsLimit=${SUPERVISION_REPORTS_LIMIT}`,
-        { method: "GET", cache: "no-store" },
-        { refreshIfMissingToken: false, retryOnUnauthorized: false }
-      )
+      const { reportsResponse, requestError } = await reportsRequest
+      if (requestError || !reportsResponse) {
+        setError(new Error("No se pudieron cargar las supervisiones."))
+        return
+      }
       const reportsBody = (await reportsResponse.json().catch(() => ({}))) as SupervisionContextResponse
       if (!reportsResponse.ok) {
         setError(new Error(String(reportsBody.error ?? "No se pudieron cargar las supervisiones.")))
@@ -180,6 +207,8 @@ export function useSupervisionContext() {
       }
 
       const freshReports = Array.isArray(reportsBody.reports) ? reportsBody.reports : []
+      setHasMoreReports(reportsBody.hasMoreReports === true)
+      setNextReportsCursor(reportsBody.nextReportsCursor ?? null)
 
       setData((prev) => ({
         ...prev,
@@ -201,7 +230,44 @@ export function useSupervisionContext() {
     } finally {
       setReportsLoading(false)
     }
-  }, [supabase, user])
+  }, [supabase, user, userId])
+
+  const loadMoreReports = useCallback(async () => {
+    if (!user || !hasMoreReports || !nextReportsCursor || loadingMoreReports) return
+    setLoadingMoreReports(true)
+    try {
+      const params = new URLSearchParams({
+        includeReports: "1",
+        includeOperationCatalog: "0",
+        includeWeaponsCatalog: "0",
+        reportsLimit: String(SUPERVISION_REPORTS_LIMIT),
+        cursorCreatedAt: nextReportsCursor.createdAt,
+        cursorId: nextReportsCursor.id,
+      })
+      const response = await fetchInternalApi(
+        supabase,
+        `/api/supervision/context?${params.toString()}`,
+        { method: "GET", cache: "no-store" },
+        { refreshIfMissingToken: false, retryOnUnauthorized: false }
+      )
+      const body = (await response.json().catch(() => ({}))) as SupervisionContextResponse
+      if (!response.ok) {
+        setError(new Error(String(body.error ?? "No se pudieron cargar más supervisiones.")))
+        return
+      }
+      const page = Array.isArray(body.reports) ? body.reports : []
+      setData((prev) => ({
+        ...prev,
+        reports: mergeSupervisionReports([...prev.reports, ...page], [], []),
+      }))
+      setHasMoreReports(body.hasMoreReports === true)
+      setNextReportsCursor(body.nextReportsCursor ?? null)
+    } catch {
+      setError(new Error("No se pudieron cargar más supervisiones."))
+    } finally {
+      setLoadingMoreReports(false)
+    }
+  }, [hasMoreReports, loadingMoreReports, nextReportsCursor, supabase, user])
 
   useEffect(() => {
     if (!user) {
@@ -229,8 +295,11 @@ export function useSupervisionContext() {
     officerDirectory: data.officerDirectory,
     isLoading,
     reportsLoading,
+    loadingMoreReports,
+    hasMoreReports,
     error,
     reload,
+    loadMoreReports,
     addOptimisticReport,
   }
 }
