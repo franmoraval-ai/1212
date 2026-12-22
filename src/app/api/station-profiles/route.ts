@@ -4,6 +4,63 @@ import { getAuthenticatedActor, isDirector, isManager } from "@/lib/server-auth"
 import { resolveStationReference } from "@/lib/stations"
 import { isOfficerAuthorizedForStation } from "@/lib/station-officer-authorizations"
 import { isStationProfilesSchemaMissing, loadStationProfileForStation, loadStationProfiles } from "@/lib/station-profiles"
+import type { StationProfileRecord } from "@/lib/station-profiles"
+
+async function withStationReadiness(
+  admin: NonNullable<Awaited<ReturnType<typeof getAuthenticatedActor>>["admin"]>,
+  profiles: StationProfileRecord[]
+) {
+  const ids = profiles.map((profile) => profile.operationCatalogId)
+  const [devicesResult, authorizationsResult, roundsResult] = await Promise.all([
+    ids.length > 0
+      ? admin.from("station_devices").select("operation_catalog_id,is_enabled").in("operation_catalog_id", ids)
+      : Promise.resolve({ data: [], error: null }),
+    ids.length > 0
+      ? admin.from("station_officer_authorizations").select("operation_catalog_id,is_active,valid_to").in("operation_catalog_id", ids)
+      : Promise.resolve({ data: [], error: null }),
+    ids.length > 0
+      ? admin.from("rounds").select("operation_catalog_id,status").in("operation_catalog_id", ids)
+      : Promise.resolve({ data: [], error: null }),
+  ])
+
+  const registeredDevices = new Set(
+    (devicesResult.error ? [] : devicesResult.data ?? [])
+      .filter((row: { is_enabled?: boolean | null }) => row.is_enabled !== false)
+      .map((row: { operation_catalog_id?: string | null }) => String(row.operation_catalog_id ?? ""))
+  )
+  const now = Date.now()
+  const activeOfficerCounts = new Map<string, number>()
+  for (const row of (authorizationsResult.error ? [] : authorizationsResult.data ?? []) as Array<{
+    operation_catalog_id?: string | null
+    is_active?: boolean | null
+    valid_to?: string | null
+  }>) {
+    if (row.is_active === false) continue
+    const expiresAt = row.valid_to ? new Date(row.valid_to).getTime() : null
+    if (expiresAt && Number.isFinite(expiresAt) && expiresAt < now) continue
+    const id = String(row.operation_catalog_id ?? "")
+    activeOfficerCounts.set(id, (activeOfficerCounts.get(id) ?? 0) + 1)
+  }
+  const roundCounts = new Map<string, { active: number; total: number }>()
+  for (const row of (roundsResult.error ? [] : roundsResult.data ?? []) as Array<{
+    operation_catalog_id?: string | null
+    status?: string | null
+  }>) {
+    const id = String(row.operation_catalog_id ?? "")
+    const current = roundCounts.get(id) ?? { active: 0, total: 0 }
+    current.total += 1
+    if (["activa", "active"].includes(String(row.status ?? "").trim().toLowerCase())) current.active += 1
+    roundCounts.set(id, current)
+  }
+
+  return profiles.map((profile) => ({
+    ...profile,
+    deviceRegistered: registeredDevices.has(profile.operationCatalogId),
+    activeOfficerCount: activeOfficerCounts.get(profile.operationCatalogId) ?? 0,
+    activeRoundCount: roundCounts.get(profile.operationCatalogId)?.active ?? 0,
+    totalRoundCount: roundCounts.get(profile.operationCatalogId)?.total ?? 0,
+  }))
+}
 
 export async function GET(request: Request) {
   const { admin, actor, error, status } = await getAuthenticatedActor(request)
@@ -113,7 +170,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "No se pudieron cargar los puestos autorizados del oficial." }, { status: 500 })
     }
 
-    return NextResponse.json({ profiles: result.records })
+    return NextResponse.json({ profiles: await withStationReadiness(admin, result.records) })
   }
 
   if (url.searchParams.get("current") === "1") {
@@ -172,7 +229,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "No se pudieron cargar los puestos registrados en L1 operativo." }, { status: 500 })
   }
 
-  return NextResponse.json({ profiles: result.records })
+  return NextResponse.json({ profiles: await withStationReadiness(admin, result.records) })
 }
 
 export async function POST(request: Request) {

@@ -48,6 +48,20 @@ type StationProfileRecord = {
   notes?: string | null
   registeredAt?: string | null
   updatedAt?: string | null
+  deviceRegistered?: boolean
+  activeOfficerCount?: number
+  activeRoundCount?: number
+  totalRoundCount?: number
+}
+
+type StationRoundRecord = {
+  id: string
+  name?: string
+  post?: string
+  status?: string
+  frequency?: string
+  operationCatalogId?: string
+  operation_catalog_id?: string
 }
 
 type OperationCatalogMutationResult = {
@@ -74,6 +88,7 @@ export default function OperationsPage() {
   const [authorizationError, setAuthorizationError] = useState<string | null>(null)
   const [authorizationSearch, setAuthorizationSearch] = useState("")
   const [stationProfiles, setStationProfiles] = useState<StationProfileRecord[]>([])
+  const [stationRounds, setStationRounds] = useState<StationRoundRecord[]>([])
   const [stationProfilesLoading, setStationProfilesLoading] = useState(false)
   const [stationProfilesError, setStationProfilesError] = useState<string | null>(null)
   const [profileDialogOpen, setProfileDialogOpen] = useState(false)
@@ -106,6 +121,15 @@ export default function OperationsPage() {
   const totalPosts = operations?.length ?? 0
   const stationProfilesMap = useMemo(() => new Map(stationProfiles.map((profile) => [profile.operationCatalogId, profile])), [stationProfiles])
   const enabledProfilesCount = useMemo(() => stationProfiles.filter((profile) => profile.isEnabled).length, [stationProfiles])
+  const selectedProfile = selectedProfileOperation
+    ? stationProfilesMap.get(selectedProfileOperation.id) ?? null
+    : null
+  const selectedProfileRounds = useMemo(
+    () => stationRounds.filter((round) => (
+      String(round.operationCatalogId ?? round.operation_catalog_id ?? "").trim() === String(selectedProfileOperation?.id ?? "").trim()
+    )),
+    [selectedProfileOperation?.id, stationRounds]
+  )
 
   const groupedOperations = useMemo(() => {
     const groups = new Map<string, { operationName: string; items: OperationCatalogRow[] }>()
@@ -178,16 +202,23 @@ export default function OperationsPage() {
     setStationProfilesLoading(true)
     setStationProfilesError(null)
     try {
-      const response = await fetchWithAuthRetry("/api/station-profiles", {
-        method: "GET",
-      })
-      const result = (await response.json()) as { error?: string; profiles?: StationProfileRecord[] }
-      if (!response.ok) {
+      const [profilesResponse, roundsResponse] = await Promise.all([
+        fetchWithAuthRetry("/api/station-profiles", { method: "GET" }),
+        fetchWithAuthRetry("/api/rounds/context?includeReports=0&includeSecurityConfig=0&includeSessions=0&includeAuthorizedOperations=0", { method: "GET" }),
+      ])
+      const [result, roundsResult] = await Promise.all([
+        profilesResponse.json() as Promise<{ error?: string; profiles?: StationProfileRecord[] }>,
+        roundsResponse.json() as Promise<{ error?: string; rounds?: StationRoundRecord[] }>,
+      ])
+      if (!profilesResponse.ok) {
         setStationProfiles([])
         setStationProfilesError(String(result.error ?? "No se pudieron cargar los registros L1 operativos."))
         return
       }
       setStationProfiles(Array.isArray(result.profiles) ? result.profiles : [])
+      if (roundsResponse.ok) {
+        setStationRounds(Array.isArray(roundsResult.rounds) ? roundsResult.rounds : [])
+      }
     } catch {
       setStationProfiles([])
       setStationProfilesError("No se pudieron cargar los registros L1 operativos.")
@@ -430,7 +461,12 @@ export default function OperationsPage() {
   const loadProfileDeviceBinding = useCallback(async (operationCatalogId: string) => {
     try {
       const response = await fetchWithAuthRetry(`/api/station-device?operationCatalogId=${encodeURIComponent(operationCatalogId)}`, { method: "GET" })
-      const result = (await response.json()) as { error?: string; registered?: boolean; boundHere?: boolean }
+      const result = (await response.json()) as {
+        error?: string
+        registered?: boolean
+        boundHere?: boolean
+        device?: { deviceLabel?: string | null }
+      }
       if (!response.ok) {
         setProfileDeviceRegistered(false)
         setProfileDeviceBoundHere(false)
@@ -439,6 +475,9 @@ export default function OperationsPage() {
       }
       setProfileDeviceRegistered(Boolean(result.registered))
       setProfileDeviceBoundHere(Boolean(result.boundHere))
+      if (result.device?.deviceLabel) {
+        setProfileDeviceLabel(String(result.device.deviceLabel).trim())
+      }
     } catch {
       setProfileDeviceRegistered(false)
       setProfileDeviceBoundHere(false)
@@ -480,13 +519,14 @@ export default function OperationsPage() {
       }
       setProfileDeviceRegistered(true)
       setProfileDeviceBoundHere(true)
+      void loadProfiles()
       toast({ title: "Celular vinculado", description: "Este dispositivo quedó autorizado exclusivamente para el puesto." })
     } catch {
       setProfileError("No se pudo vincular este celular.")
     } finally {
       setProfileDeviceBinding(false)
     }
-  }, [fetchWithAuthRetry, profileDeviceLabel, selectedProfileOperation?.id, toast])
+  }, [fetchWithAuthRetry, loadProfiles, profileDeviceLabel, selectedProfileOperation?.id, toast])
 
   const handleUnbindDevice = useCallback(async () => {
     if (!selectedProfileOperation?.id) return
@@ -501,13 +541,14 @@ export default function OperationsPage() {
       }
       setProfileDeviceRegistered(false)
       setProfileDeviceBoundHere(false)
+      void loadProfiles()
       toast({ title: "Celular desvinculado", description: "El puesto ya no permite operación desde el dispositivo anterior." })
     } catch {
       setProfileError("No se pudo desvincular el celular.")
     } finally {
       setProfileDeviceBinding(false)
     }
-  }, [fetchWithAuthRetry, selectedProfileOperation?.id, toast])
+  }, [fetchWithAuthRetry, loadProfiles, selectedProfileOperation?.id, toast])
 
   const handleSaveProfile = useCallback(async () => {
     if (!selectedProfileOperation?.id) return
@@ -663,45 +704,9 @@ export default function OperationsPage() {
                 placeholder="Ej: BCR SAN JOSE"
                 className="bg-black/30 border-white/10"
               />
-              <div className="rounded border border-cyan-400/20 bg-cyan-400/10 p-3 space-y-2">
-                <div className="flex items-center gap-2">
-                  <Smartphone className="w-4 h-4 text-cyan-200" />
-                  <p className="text-[10px] uppercase font-black text-cyan-100">
-                    {profileDeviceBoundHere
-                      ? "Este celular está vinculado al puesto"
-                      : profileDeviceRegistered
-                        ? "El puesto está vinculado a otro celular"
-                        : "El puesto todavía no tiene celular vinculado"}
-                  </p>
-                </div>
-                <p className="text-[10px] text-white/55">
-                  Abra esta pantalla físicamente en el celular corporativo y vincúlelo. Al vincular uno nuevo, el anterior queda revocado.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="h-8 bg-cyan-300 text-black hover:bg-cyan-200 text-[10px] font-black uppercase"
-                    disabled={profileDeviceBinding || !profileDeviceLabel.trim()}
-                    onClick={() => void handleBindCurrentDevice()}
-                  >
-                    {profileDeviceBinding ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <Smartphone className="w-3.5 h-3.5 mr-1" />}
-                    {profileDeviceBoundHere ? "Renovar vínculo" : "Vincular este celular"}
-                  </Button>
-                  {profileDeviceRegistered ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-8 border-red-400/30 text-red-200 text-[10px] font-black uppercase"
-                      disabled={profileDeviceBinding}
-                      onClick={() => void handleUnbindDevice()}
-                    >
-                      Desvincular
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
+              <p className="text-[10px] text-white/50">
+                El celular, oficiales y rondas se configuran desde la ficha L1 de cada puesto.
+              </p>
             </div>
 
             <div className="space-y-1.5">
@@ -823,6 +828,11 @@ export default function OperationsPage() {
                                 <tbody>
                                   {group.items.map((item) => {
                                     const isActive = item.isActive !== false
+                                    const stationProfile = stationProfilesMap.get(String(item.id ?? ""))
+                                    const profileEnabled = Boolean(stationProfile?.isEnabled)
+                                    const deviceReady = Boolean(stationProfile?.deviceRegistered)
+                                    const officerReady = Number(stationProfile?.activeOfficerCount ?? 0) > 0
+                                    const roundReady = Number(stationProfile?.activeRoundCount ?? 0) > 0
                                     return (
                                       <tr key={item.id} className="border-b border-white/5">
                                         <td className="px-3 py-2 text-[10px] text-white/80 uppercase">{String(item.clientName ?? "")}</td>
@@ -843,13 +853,25 @@ export default function OperationsPage() {
                                               </span>
                                             )}
                                             {(() => {
-                                              const stationProfile = stationProfilesMap.get(String(item.id ?? ""))
                                               return (
                                                 <span className={`inline-flex items-center rounded-full px-2 py-1 text-[10px] font-black uppercase ${stationProfile?.isEnabled ? "bg-cyan-400/15 text-cyan-200" : "bg-white/10 text-white/55"}`}>
                                                   <RadioTower className="w-3 h-3 mr-1" /> {stationProfile?.isEnabled ? "L1 activo" : "L1 pausado"}
                                                 </span>
                                               )
                                             })()}
+                                            {profileEnabled ? (
+                                              <>
+                                                <span className={`inline-flex items-center rounded-full px-2 py-1 text-[10px] font-black uppercase ${deviceReady ? "bg-emerald-400/15 text-emerald-200" : "bg-amber-400/15 text-amber-200"}`}>
+                                                  <Smartphone className="w-3 h-3 mr-1" /> {deviceReady ? "Celular" : "Sin celular"}
+                                                </span>
+                                                <span className={`inline-flex items-center rounded-full px-2 py-1 text-[10px] font-black uppercase ${officerReady ? "bg-cyan-400/15 text-cyan-200" : "bg-white/10 text-white/55"}`}>
+                                                  <Users className="w-3 h-3 mr-1" /> {stationProfile?.activeOfficerCount ?? 0} oficiales
+                                                </span>
+                                                <span className={`inline-flex items-center rounded-full px-2 py-1 text-[10px] font-black uppercase ${roundReady ? "bg-primary/15 text-primary" : "bg-white/10 text-white/55"}`}>
+                                                  {stationProfile?.activeRoundCount ?? 0}/{stationProfile?.totalRoundCount ?? 0} rondas activas
+                                                </span>
+                                              </>
+                                            ) : null}
                                           </div>
                                         </td>
                                         <td className="px-3 py-2 text-right">
@@ -1008,6 +1030,25 @@ export default function OperationsPage() {
               </p>
             </div>
 
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+              <div className="rounded border border-white/10 bg-black/25 p-3">
+                <p className="text-[9px] font-black uppercase text-white/45">Perfil L1</p>
+                <p className={`mt-1 text-[10px] font-black uppercase ${profileEnabled ? "text-emerald-300" : "text-white/55"}`}>{profileEnabled ? "Activo" : "Pausado"}</p>
+              </div>
+              <div className="rounded border border-white/10 bg-black/25 p-3">
+                <p className="text-[9px] font-black uppercase text-white/45">Celular</p>
+                <p className={`mt-1 text-[10px] font-black uppercase ${profileDeviceRegistered ? "text-emerald-300" : "text-amber-200"}`}>{profileDeviceRegistered ? "Vinculado" : "Pendiente"}</p>
+              </div>
+              <div className="rounded border border-white/10 bg-black/25 p-3">
+                <p className="text-[9px] font-black uppercase text-white/45">Oficiales</p>
+                <p className={`mt-1 text-[10px] font-black uppercase ${(selectedProfile?.activeOfficerCount ?? 0) > 0 ? "text-cyan-200" : "text-white/55"}`}>{selectedProfile?.activeOfficerCount ?? 0} activos</p>
+              </div>
+              <div className="rounded border border-white/10 bg-black/25 p-3">
+                <p className="text-[9px] font-black uppercase text-white/45">Rondas</p>
+                <p className={`mt-1 text-[10px] font-black uppercase ${(selectedProfile?.activeRoundCount ?? 0) > 0 ? "text-primary" : "text-white/55"}`}>{selectedProfile?.activeRoundCount ?? 0}/{selectedProfile?.totalRoundCount ?? 0} activas</p>
+              </div>
+            </div>
+
             <div className="space-y-1.5">
               <Label className="text-[10px] uppercase font-black text-white/70">Estado L1 operativo</Label>
               <Select value={profileEnabled ? "ACTIVO" : "PAUSADO"} onValueChange={(value) => setProfileEnabled(value === "ACTIVO")}>
@@ -1027,6 +1068,103 @@ export default function OperationsPage() {
                 placeholder="Ej: TABLET PUESTO NORTE"
                 className="bg-black/30 border-white/10"
               />
+            </div>
+
+            <div className="rounded border border-cyan-400/20 bg-cyan-400/10 p-4 space-y-3">
+              <div className="flex items-start gap-3">
+                <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-cyan-200" />
+                <div>
+                  <p className="text-[10px] font-black uppercase text-cyan-100">
+                    {profileDeviceBoundHere
+                      ? "Este celular está vinculado al puesto"
+                      : profileDeviceRegistered
+                        ? "El puesto está vinculado a otro celular"
+                        : "El puesto no tiene celular vinculado"}
+                  </p>
+                  <p className="mt-1 text-[10px] leading-4 text-white/55">
+                    Abra esta ficha desde el celular corporativo que quedará autorizado exclusivamente para este puesto.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 bg-cyan-300 text-black hover:bg-cyan-200 text-[10px] font-black uppercase"
+                  disabled={profileDeviceBinding || !profileDeviceLabel.trim()}
+                  onClick={() => void handleBindCurrentDevice()}
+                >
+                  {profileDeviceBinding ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <Smartphone className="w-3.5 h-3.5 mr-1" />}
+                  {profileDeviceBoundHere ? "Renovar vínculo" : "Vincular este celular"}
+                </Button>
+                {profileDeviceRegistered ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 border-red-400/30 text-red-200 text-[10px] font-black uppercase"
+                    disabled={profileDeviceBinding}
+                    onClick={() => void handleUnbindDevice()}
+                  >
+                    Desvincular
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="rounded border border-white/10 bg-black/25 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-black uppercase text-white/70">Oficiales autorizados</p>
+                  <p className="mt-1 text-[10px] uppercase text-white/45">{selectedProfile?.activeOfficerCount ?? 0} pueden cubrir este puesto.</p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="border-cyan-400/30 text-cyan-200 text-[10px] font-black uppercase"
+                  onClick={() => {
+                    if (!selectedProfileOperation) return
+                    setProfileDialogOpen(false)
+                    void handleOpenAuthorizations(selectedProfileOperation)
+                  }}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 mr-1" /> Gestionar
+                </Button>
+              </div>
+            </div>
+
+            <div className="rounded border border-white/10 bg-black/25 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-black uppercase text-white/70">Rondas vinculadas</p>
+                  <p className="mt-1 text-[10px] uppercase text-white/45">{selectedProfileRounds.length} definiciones; active la frecuencia antes de operar.</p>
+                </div>
+                <Button asChild variant="outline" size="sm" className="border-primary/30 text-primary text-[10px] font-black uppercase">
+                  <a href="/rounds">Gestionar rondas</a>
+                </Button>
+              </div>
+              {selectedProfileRounds.length === 0 ? (
+                <p className="rounded border border-dashed border-white/15 p-3 text-[10px] uppercase text-white/45">Este puesto no tiene rondas vinculadas.</p>
+              ) : (
+                <div className="space-y-2">
+                  {selectedProfileRounds.map((round) => (
+                    <a
+                      key={round.id}
+                      href={`/rounds?roundId=${encodeURIComponent(round.id)}`}
+                      className="flex items-center justify-between gap-3 rounded border border-white/10 bg-black/20 px-3 py-2 hover:bg-white/5"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-[10px] font-black uppercase text-white">{round.name || "Ronda"}</p>
+                        <p className="truncate text-[9px] uppercase text-white/45">{round.frequency || "Sin frecuencia"}</p>
+                      </div>
+                      <span className={`shrink-0 rounded px-2 py-1 text-[9px] font-black uppercase ${String(round.status ?? "").toLowerCase() === "activa" ? "bg-emerald-400/15 text-emerald-200" : "bg-white/10 text-white/55"}`}>
+                        {String(round.status ?? "Inactiva")}
+                      </span>
+                    </a>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="space-y-1.5">

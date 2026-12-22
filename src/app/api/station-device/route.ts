@@ -93,6 +93,18 @@ export async function POST(request: Request) {
       }, { status: isStationDevicesSchemaMissing(message) ? 503 : 500 })
     }
 
+    const { error: profileError } = await admin
+      .from("station_profiles")
+      .upsert({
+        operation_catalog_id: operationCatalogId,
+        device_label: deviceLabel,
+        is_enabled: true,
+      }, { onConflict: "operation_catalog_id" })
+    if (profileError) {
+      await admin.from("station_devices").update({ is_enabled: false }).eq("operation_catalog_id", operationCatalogId)
+      return NextResponse.json({ error: "No se pudo sincronizar el perfil operativo del puesto. El vínculo fue cancelado." }, { status: 500 })
+    }
+
     const response = NextResponse.json({
       ok: true,
       device: {
@@ -122,6 +134,10 @@ export async function DELETE(request: Request) {
     .eq("operation_catalog_id", operationCatalogId)
 
   if (updateError) return NextResponse.json({ error: "No se pudo desvincular el celular." }, { status: 500 })
+  await admin
+    .from("station_profiles")
+    .update({ device_label: null })
+    .eq("operation_catalog_id", operationCatalogId)
   const response = NextResponse.json({ ok: true })
   response.cookies.set(STATION_DEVICE_COOKIE, "", { ...cookieOptions(), maxAge: 0 })
   return response

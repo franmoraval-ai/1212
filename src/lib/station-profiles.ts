@@ -12,6 +12,10 @@ export type StationProfileRecord = {
   notes: string | null
   registeredAt: string | null
   updatedAt: string | null
+  deviceRegistered?: boolean
+  activeOfficerCount?: number
+  activeRoundCount?: number
+  totalRoundCount?: number
 }
 
 type StationProfileRow = {
