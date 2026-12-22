@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
@@ -106,6 +106,14 @@ const OPERATIONS_MANAGER_PROFILE = ["restricted_access", "rounds_access", "opera
 const CLIENT_PORTAL_PROFILE = ["restricted_access", "client_portal_access"] as const
 const MANAGER_NONE_VALUE = "__none__"
 const PERSONNEL_RENDER_PAGE_SIZE = 40
+const PERSONNEL_GROUP_ORDER = [1, 2, 3, 4, 0]
+const PERSONNEL_GROUP_LABELS: Record<number, string> = {
+  1: "L1 · Oficiales operativos",
+  2: "L2 · Supervisores",
+  3: "L3 · Gerentes de operación",
+  4: "L4 · Directivos",
+  0: "Clientes · Acceso externo",
+}
 
 function formatHoursValue(hours: number) {
   if (!Number.isFinite(hours) || hours <= 0) return "0 h"
@@ -387,7 +395,19 @@ export default function PersonnelPage() {
       || (filterStatus === "INACTIVO" && ["inactivo", "inactive"].includes(status))
     return matchSearch && matchLevel && matchStatus
   })
-  const renderedPersonnel = filteredPersonnel.slice(0, visiblePersonnelLimit)
+  const renderedPersonnel = [...filteredPersonnel]
+    .sort((left, right) => {
+      const leftRole = getRoleLevel(left as unknown as Record<string, unknown>)
+      const rightRole = getRoleLevel(right as unknown as Record<string, unknown>)
+      const roleDifference = PERSONNEL_GROUP_ORDER.indexOf(leftRole) - PERSONNEL_GROUP_ORDER.indexOf(rightRole)
+      if (roleDifference !== 0) return roleDifference
+      return String(left.firstName ?? left.email ?? "").localeCompare(
+        String(right.firstName ?? right.email ?? ""),
+        "es",
+        { sensitivity: "base" }
+      )
+    })
+    .slice(0, visiblePersonnelLimit)
   const canLoadMorePersonnel = visiblePersonnelLimit < filteredPersonnel.length
 
   useEffect(() => {
@@ -1914,12 +1934,28 @@ export default function PersonnelPage() {
                 <div className="rounded border border-dashed border-white/15 p-8 text-center text-[10px] font-black uppercase text-white/40">
                   Ningún usuario coincide con los filtros.
                 </div>
-              ) : renderedPersonnel.map((person) => {
+              ) : renderedPersonnel.map((person, index) => {
                 const attendance = attendanceByOfficer.get(String(person.id ?? ""))
                 const roleLevel = getRoleLevel(person as unknown as Record<string, unknown>)
                 const active = ["activo", "active", ""].includes(String(person.status ?? "Activo").toLowerCase())
+                const previousRole = index > 0
+                  ? getRoleLevel(renderedPersonnel[index - 1] as unknown as Record<string, unknown>)
+                  : null
+                const isGroupStart = roleLevel !== previousRole
                 return (
-                  <div key={String(person.id)} className="rounded border border-white/10 bg-black/25 p-4">
+                  <Fragment key={String(person.id)}>
+                    {isGroupStart ? (
+                      <div className={`${index > 0 ? "mt-5" : ""} flex items-center gap-3`}>
+                        <p className="shrink-0 text-[10px] font-black uppercase tracking-[0.18em] text-primary">
+                          {PERSONNEL_GROUP_LABELS[roleLevel] ?? `L${roleLevel}`}
+                        </p>
+                        <div className="h-px flex-1 bg-white/10" />
+                        <span className="text-[10px] font-black text-white/40">
+                          {renderedPersonnel.filter((candidate) => getRoleLevel(candidate as unknown as Record<string, unknown>) === roleLevel).length}
+                        </span>
+                      </div>
+                    ) : null}
+                  <div className="rounded border border-white/10 bg-black/25 p-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
                         <Avatar className="h-10 w-10 border border-white/10 bg-black">
@@ -1969,6 +2005,7 @@ export default function PersonnelPage() {
                       </Button>
                     </div>
                   </div>
+                  </Fragment>
                 )
               })}
             </div>
@@ -1993,8 +2030,24 @@ export default function PersonnelPage() {
                   </TableHeader>
                   <TableBody>
                     {renderedPersonnel.length > 0 ? (
-                      renderedPersonnel.map((p) => (
-                        <TableRow key={p.id} className="border-white/5 hover:bg-white/[0.02] group h-20">
+                      renderedPersonnel.map((p, index) => (
+                        <Fragment key={p.id}>
+                          {(index === 0 || getRoleLevel(renderedPersonnel[index - 1] as unknown as Record<string, unknown>) !== getRoleLevel(p as unknown as Record<string, unknown>)) ? (
+                            <TableRow className="border-white/10 bg-primary/[0.06]">
+                              <TableCell colSpan={8} className="py-2 px-4 md:px-6">
+                                <div className="flex items-center gap-3">
+                                  <span className="text-[10px] font-black uppercase tracking-[0.18em] text-primary">
+                                    {PERSONNEL_GROUP_LABELS[getRoleLevel(p as unknown as Record<string, unknown>)] ?? "Personal"}
+                                  </span>
+                                  <div className="h-px flex-1 bg-primary/15" />
+                                  <span className="text-[10px] font-black text-white/40">
+                                    {renderedPersonnel.filter((candidate) => getRoleLevel(candidate as unknown as Record<string, unknown>) === getRoleLevel(p as unknown as Record<string, unknown>)).length}
+                                  </span>
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          ) : null}
+                        <TableRow className="border-white/5 hover:bg-white/[0.02] group h-20">
                           {(() => {
                             const attendance = attendanceByOfficer.get(String(p.id ?? ""))
                             return (
@@ -2174,6 +2227,7 @@ export default function PersonnelPage() {
                             )
                           })()}
                         </TableRow>
+                        </Fragment>
                       ))
                     ) : (
                       <TableRow>
