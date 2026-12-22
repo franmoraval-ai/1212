@@ -532,6 +532,9 @@ type RoundEditDialogProps = {
   onNameChange: (value: string) => void
   post: string
   onPostChange: (value: string) => void
+  operationName: string
+  operationOptions: string[]
+  onOperationChange: (value: string) => void
   status: string
   onStatusChange: (value: string) => void
   frequency: string
@@ -545,7 +548,7 @@ type RoundEditDialogProps = {
 }
 
 export function RoundEditDialog({
-  open, onOpenChange, name, onNameChange, post, onPostChange,
+  open, onOpenChange, name, onNameChange, post, onPostChange, operationName, operationOptions, onOperationChange,
   status, onStatusChange, frequency, onFrequencyChange,
   instructions, onInstructionsChange, checkpoints, onCheckpointsChange,
   saving, onSave,
@@ -570,8 +573,23 @@ export function RoundEditDialog({
             <Input value={post} onChange={(e) => onPostChange(e.target.value)} className="bg-black/30 border-white/10 text-white" />
           </div>
           <div className="space-y-1">
+            <Label className="text-[10px] uppercase font-black text-white/70">Operación</Label>
+            <Select value={operationName} onValueChange={onOperationChange}>
+              <SelectTrigger className="bg-black/30 border-white/10 text-white"><SelectValue placeholder="Seleccione operación" /></SelectTrigger>
+              <SelectContent>
+                {operationOptions.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
             <Label className="text-[10px] uppercase font-black text-white/70">Estado</Label>
-            <Input value={status} onChange={(e) => onStatusChange(e.target.value)} className="bg-black/30 border-white/10 text-white" />
+            <Select value={status} onValueChange={onStatusChange}>
+              <SelectTrigger className="bg-black/30 border-white/10 text-white"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="Activa">Activa</SelectItem>
+                <SelectItem value="Inactiva">Inactiva</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div className="space-y-1">
             <Label className="text-[10px] uppercase font-black text-white/70">Frecuencia</Label>

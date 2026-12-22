@@ -89,9 +89,8 @@ export default function ClientPortalPage() {
     const rows = exportRows()
     const filename = `HO_${data.operation.name.replace(/[^a-z0-9]+/gi, "_").toUpperCase()}`
     try {
-      const exports = await import("@/lib/export-utils")
       const result = format === "excel"
-        ? await exports.exportToExcel(rows, "Resumen operativo", [
+        ? await (await import("@/lib/excel-export-utils")).exportToExcel(rows, "Resumen operativo", [
             { header: "TIPO", key: "tipo", width: 18 },
             { header: "FECHA", key: "fecha", width: 22 },
             { header: "PUESTO", key: "puesto", width: 28 },
@@ -99,7 +98,7 @@ export default function ClientPortalPage() {
             { header: "ESTADO", key: "estado", width: 18 },
             { header: "DETALLE", key: "detalle", width: 40 },
           ], filename)
-        : exports.exportToPdf(`${data.operation.name} · ${periodLabel}`, ["TIPO", "FECHA", "PUESTO", "OFICIAL", "ESTADO", "DETALLE"], rows.map((row) => [row.tipo, row.fecha, row.puesto, row.oficial, row.estado, row.detalle]), filename)
+        : (await import("@/lib/pdf-export-utils")).exportToPdf(`${data.operation.name} · ${periodLabel}`, ["TIPO", "FECHA", "PUESTO", "OFICIAL", "ESTADO", "DETALLE"], rows.map((row) => [row.tipo, row.fecha, row.puesto, row.oficial, row.estado, row.detalle]), filename)
       if (!result.ok) throw new Error(result.error)
     } catch (nextError) {
       toast({ title: "No se pudo generar el archivo", description: nextError instanceof Error ? nextError.message : "Intente nuevamente.", variant: "destructive" })

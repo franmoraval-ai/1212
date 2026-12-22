@@ -21,7 +21,7 @@ type RoundsContextResponse = {
   error?: string
 }
 
-const ROUNDS_CACHE_KEY = "ho_rounds_context_cache_v1"
+const ROUNDS_CACHE_KEY = "ho_rounds_context_cache_v2"
 const ROUNDS_REPORTS_LIMIT = 120
 
 type RoundsCache = {

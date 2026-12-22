@@ -5,7 +5,7 @@ Objetivo: validar en menos de 10 minutos que el stack operativo L1/L4 sigue sano
 URL base: `https://hoseguridad.com`
 
 ## Precondiciones
-- Haber aplicado `20261103_add_auth_rate_limit_buckets.sql` y `zz_20261220_add_station_device_handoffs.sql`.
+- Haber aplicado `20261103_add_auth_rate_limit_buckets.sql`, `zz_20261220_add_station_device_handoffs.sql` y `add_rounds_operation_catalog_reference.sql`.
 - Tener `AUTH_RATE_LIMIT_HMAC_SECRET` configurado con al menos 32 caracteres en producción.
 - Tener 1 usuario L4 activo.
 - Tener 1 usuario L1 activo con:

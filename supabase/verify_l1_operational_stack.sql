@@ -66,7 +66,8 @@ with expected_indexes as (
     ('station_devices_enabled_idx'),
     ('attendance_logs_officer_open_shift_unique'),
     ('round_sessions_attendance_log_idx'),
-    ('round_reports_attendance_log_idx')
+    ('round_reports_attendance_log_idx'),
+    ('idx_rounds_operation_catalog_status')
   ) as i(index_name)
 )
 select
@@ -122,6 +123,12 @@ select
   count(*) filter (where is_active = true) as active_authorizations,
   count(*) filter (where valid_to is not null and valid_to < timezone('utc', now())) as expired_authorizations
 from public.station_officer_authorizations;
+
+select
+  count(*) as total_rounds,
+  count(*) filter (where operation_catalog_id is not null) as linked_rounds,
+  count(*) filter (where operation_catalog_id is null) as rounds_requiring_operation_assignment
+from public.rounds;
 
 select
   count(*) as open_shifts,

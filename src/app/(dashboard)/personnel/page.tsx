@@ -105,6 +105,7 @@ const DATA_MANAGER_PROFILE = ["restricted_access", "personnel_view", "supervisio
 const OPERATIONS_MANAGER_PROFILE = ["restricted_access", "rounds_access", "operation_catalog_manage"] as const
 const CLIENT_PORTAL_PROFILE = ["restricted_access", "client_portal_access"] as const
 const MANAGER_NONE_VALUE = "__none__"
+const PERSONNEL_RENDER_PAGE_SIZE = 40
 
 function formatHoursValue(hours: number) {
   if (!Number.isFinite(hours) || hours <= 0) return "0 h"
@@ -174,6 +175,7 @@ export default function PersonnelPage() {
   const [isSendingAlert, setIsSendingAlert] = useState(false)
   const [searchTerm, setSearchTerm] = useState("")
   const [filterLevel, setFilterLevel] = useState<string>("TODOS")
+  const [visiblePersonnelLimit, setVisiblePersonnelLimit] = useState(PERSONNEL_RENDER_PAGE_SIZE)
   const [selectedOperation, setSelectedOperation] = useState("")
   const [selectedPost, setSelectedPost] = useState("")
   const [showPendingRegistrations, setShowPendingRegistrations] = useState(false)
@@ -375,6 +377,12 @@ export default function PersonnelPage() {
     const matchLevel = filterLevel === "TODOS" || String(getRoleLevel(p as unknown as Record<string, unknown>)) === filterLevel
     return matchSearch && matchLevel
   })
+  const renderedPersonnel = filteredPersonnel.slice(0, visiblePersonnelLimit)
+  const canLoadMorePersonnel = visiblePersonnelLimit < filteredPersonnel.length
+
+  useEffect(() => {
+    setVisiblePersonnelLimit(PERSONNEL_RENDER_PAGE_SIZE)
+  }, [searchTerm, filterLevel])
 
   const filteredPreregisteredPersonnel = useMemo(() => {
     const query = normalizePersonKey(searchTerm)
@@ -1067,7 +1075,7 @@ export default function PersonnelPage() {
   }
 
   const handleExportExcel = async () => {
-    const { exportToExcel } = await import("@/lib/export-utils")
+    const { exportToExcel } = await import("@/lib/excel-export-utils")
     const rows = (filteredPersonnel.length ? filteredPersonnel : personnel || []).map((p) => ({
       horas30d: attendanceByOfficer.get(String(p.id ?? ""))?.totalWorkedHours ?? 0,
       dias30d: attendanceByOfficer.get(String(p.id ?? ""))?.workedDays ?? 0,
@@ -1091,7 +1099,7 @@ export default function PersonnelPage() {
   }
 
   const handleExportPdf = async () => {
-    const { exportToPdf } = await import("@/lib/export-utils")
+    const { exportToPdf } = await import("@/lib/pdf-export-utils")
     const toExport = filteredPersonnel.length ? filteredPersonnel : personnel || []
     const rows = toExport.map((p) => [
       String(p.firstName || "—").slice(0, 20),
@@ -1781,8 +1789,8 @@ export default function PersonnelPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filteredPersonnel.length > 0 ? (
-                      filteredPersonnel.map((p) => (
+                    {renderedPersonnel.length > 0 ? (
+                      renderedPersonnel.map((p) => (
                         <TableRow key={p.id} className="border-white/5 hover:bg-white/[0.02] group h-20">
                           {(() => {
                             const attendance = attendanceByOfficer.get(String(p.id ?? ""))
@@ -1975,6 +1983,18 @@ export default function PersonnelPage() {
                 </Table>
               )}
             </div>
+            {canLoadMorePersonnel ? (
+              <div className="border-t border-white/5 px-4 py-4 text-center">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-10 border-white/15 text-white hover:bg-white/10 font-black uppercase text-[10px]"
+                  onClick={() => setVisiblePersonnelLimit((current) => current + PERSONNEL_RENDER_PAGE_SIZE)}
+                >
+                  Mostrar {Math.min(PERSONNEL_RENDER_PAGE_SIZE, filteredPersonnel.length - renderedPersonnel.length)} más
+                </Button>
+              </div>
+            ) : null}
           </CardContent>
         </Card>
       </div>

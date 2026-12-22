@@ -42,7 +42,7 @@ export default function NewRoundPage() {
   const [post, setPost] = useState("")
   const [status, setStatus] = useState("Activa")
   const [frequency, setFrequency] = useState("Cada 30 minutos")
-  const [operationName, setOperationName] = useState("")
+  const [operationCatalogId, setOperationCatalogId] = useState("")
   const [instructions, setInstructions] = useState("")
   const [checkpoints, setCheckpoints] = useState<CheckpointDraft[]>([{ name: "", qrCodesText: "", nfcCodesText: "", lat: "", lng: "" }])
   const [geoLoadingIndex, setGeoLoadingIndex] = useState<number | null>(null)
@@ -347,6 +347,7 @@ export default function NewRoundPage() {
       (operationCatalog ?? [])
         .filter((o) => o.isActive !== false)
         .map((o) => ({
+          id: String(o.id ?? "").trim(),
           operationName: String(o.operationName ?? "").trim(),
           clientName: String(o.clientName ?? "").trim(),
         }))
@@ -355,16 +356,21 @@ export default function NewRoundPage() {
   )
 
   const operationOptions = useMemo(
-    () => Array.from(new Set(activeCatalog.map((o) => o.operationName))).filter(Boolean),
+    () => activeCatalog.filter((option, index, all) => all.findIndex((candidate) => candidate.id === option.id) === index),
     [activeCatalog]
   )
 
-  const postOptions = useMemo(
-    () => Array.from(new Set(activeCatalog.filter((o) => o.operationName === operationName).map((o) => o.clientName).filter(Boolean))),
-    [activeCatalog, operationName]
+  const selectedOperation = useMemo(
+    () => activeCatalog.find((operation) => operation.id === operationCatalogId) ?? null,
+    [activeCatalog, operationCatalogId]
   )
 
-  const isPostValidForOperation = !operationName || postOptions.length === 0 || postOptions.includes(post)
+  const postOptions = useMemo(
+    () => Array.from(new Set(activeCatalog.filter((o) => o.id === operationCatalogId).map((o) => o.clientName).filter(Boolean))),
+    [activeCatalog, operationCatalogId]
+  )
+
+  const isPostValidForOperation = !operationCatalogId || postOptions.length === 0 || postOptions.includes(post)
 
   const addCheckpoint = () => {
     setCheckpoints((prev) => [...prev, { name: "", qrCodesText: "", nfcCodesText: "", lat: "", lng: "" }])
@@ -395,8 +401,8 @@ export default function NewRoundPage() {
     const cleanPost = (isPostValidForOperation ? post : "").trim()
     const cleanFrequency = frequency.trim()
 
-    if (!cleanName || !cleanPost || !cleanFrequency) {
-      toast({ title: "Campos requeridos", description: "Nombre de ronda, puesto y frecuencia son obligatorios.", variant: "destructive" })
+    if (!cleanName || !selectedOperation || !cleanPost || !cleanFrequency) {
+      toast({ title: "Campos requeridos", description: "Operación, nombre, puesto y frecuencia son obligatorios.", variant: "destructive" })
       return
     }
 
@@ -438,7 +444,8 @@ export default function NewRoundPage() {
       post: cleanPost,
       status,
       frequency: cleanFrequency,
-      operationId: operationName || undefined,
+      operationId: selectedOperation.operationName,
+      operationCatalogId: selectedOperation.id,
       puestoBase: cleanPost,
       instructions: instructions.trim() || undefined,
       checkpoints: validCheckpoints.map((cp) => ({
@@ -517,17 +524,18 @@ export default function NewRoundPage() {
               </Select>
             </div>
             <div className="space-y-1 md:col-span-2">
-              <Label className="text-[10px] uppercase font-black text-white/70">Operacion (opcional)</Label>
-              <Select value={operationName} onValueChange={setOperationName}>
+              <Label className="text-[10px] uppercase font-black text-white/70">Operación obligatoria</Label>
+              <Select value={operationCatalogId} onValueChange={(value) => { setOperationCatalogId(value); setPost("") }}>
                 <SelectTrigger className="bg-black/30 border-white/10"><SelectValue placeholder="Seleccionar operacion" /></SelectTrigger>
                 <SelectContent>
                   {operationOptions.map((op) => (
-                    <SelectItem key={op} value={op}>{op}</SelectItem>
+                    <SelectItem key={op.id} value={op.id}>{op.operationName} · {op.clientName}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              <p className="text-[10px] uppercase text-white/45">La operación organiza el catálogo y limita la visibilidad por dominio autorizado.</p>
             </div>
-            {operationName && postOptions.length > 0 ? (
+            {operationCatalogId && postOptions.length > 0 ? (
               <div className="space-y-1 md:col-span-2">
                 <Label className="text-[10px] uppercase font-black text-white/70">Puesto/Lugar de la operacion</Label>
                 <Select value={isPostValidForOperation ? post : ""} onValueChange={setPost}>

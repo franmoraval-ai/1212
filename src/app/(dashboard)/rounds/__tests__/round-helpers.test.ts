@@ -24,9 +24,42 @@ import {
   getRoundCompletionRateLabel,
   formatRoundBooleanLabel,
   getDateFromUnknown,
+  getRoundOperationLabel,
+  groupRoundsByOperation,
+  isRoundActive,
 } from "../round-helpers"
 
 describe("round-helpers", () => {
+  describe("round organization", () => {
+    it("normalizes active statuses and preserves missing operations", () => {
+      expect(isRoundActive({ status: " Activa " })).toBe(true)
+      expect(isRoundActive({ status: "active" })).toBe(true)
+      expect(isRoundActive({ status: "Inactiva" })).toBe(false)
+      expect(getRoundOperationLabel({ id: "legacy" })).toBe("Sin operación asignada")
+    })
+
+    it("groups active and inactive rounds by operation", () => {
+      const groups = groupRoundsByOperation([
+        { id: "r1", name: "Ronda B", status: "Inactiva", operationId: "BCR" },
+        { id: "r2", name: "Ronda A", status: "Activa", operationId: "BCR" },
+        { id: "r3", name: "Ronda C", status: "Activa" },
+      ])
+
+      expect(groups).toEqual([
+        expect.objectContaining({
+          operationName: "BCR",
+          activeCount: 1,
+          inactiveCount: 1,
+          rounds: [
+            expect.objectContaining({ id: "r2" }),
+            expect.objectContaining({ id: "r1" }),
+          ],
+        }),
+        expect.objectContaining({ operationName: "Sin operación asignada", activeCount: 1 }),
+      ])
+    })
+  })
+
   describe("normalizeRoundQr", () => {
     it("parses valid QR JSON", () => {
       const result = normalizeRoundQr(JSON.stringify({ id: "r1", name: "Ronda Norte", post: "P1" }))

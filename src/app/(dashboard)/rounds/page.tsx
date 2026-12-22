@@ -20,6 +20,7 @@ import { useSupabase, useUser } from "@/supabase"
 import { useToast } from "@/hooks/use-toast"
 import { useQrScanner } from "@/hooks/use-qr-scanner"
 import { useQueuedOfflineTableRows } from "@/hooks/use-queued-offline-table-rows"
+import { useOperationCatalogData } from "@/hooks/use-operation-catalog-data"
 import { extractNfcToken } from "@/lib/nfc"
 import { getQueuedOfflineRoundSessionOperations, OFFLINE_ROUND_SESSION_OPS_CHANGED_EVENT, type QueuedOfflineRoundSessionOperation } from "@/lib/offline-round-session-ops"
 import { fetchInternalApi } from "@/lib/internal-api"
@@ -49,18 +50,21 @@ import {
   normalizeOfflineError, formatRoundExportDateTime, formatRoundGpsPoint,
   formatRoundBooleanLabel, getRoundCompletionRateLabel,
   getRoundLogDetails, getRoundLogPhotos, buildRoundPhotoFileName,
+  getRoundOperationLabel, groupRoundsByOperation, isRoundActive,
 } from "./round-helpers"
-
-import {
-  QrScannerDialog, CheckpointCodeEditorDialog, QuickIncidentDialog,
-  HistoryTrackDialog, HistoryDetailDialog, HistoryEditDialog,
-  RoundEditDialog, AiSummaryDialog,
-} from "./round-dialogs"
 
 const TacticalMap = dynamic(
   () => import("@/components/ui/tactical-map").then((m) => m.TacticalMap),
   { ssr: false }
 )
+const QrScannerDialog = dynamic(() => import("./round-dialogs").then((m) => m.QrScannerDialog), { ssr: false })
+const CheckpointCodeEditorDialog = dynamic(() => import("./round-dialogs").then((m) => m.CheckpointCodeEditorDialog), { ssr: false })
+const QuickIncidentDialog = dynamic(() => import("./round-dialogs").then((m) => m.QuickIncidentDialog), { ssr: false })
+const HistoryTrackDialog = dynamic(() => import("./round-dialogs").then((m) => m.HistoryTrackDialog), { ssr: false })
+const HistoryDetailDialog = dynamic(() => import("./round-dialogs").then((m) => m.HistoryDetailDialog), { ssr: false })
+const HistoryEditDialog = dynamic(() => import("./round-dialogs").then((m) => m.HistoryEditDialog), { ssr: false })
+const RoundEditDialog = dynamic(() => import("./round-dialogs").then((m) => m.RoundEditDialog), { ssr: false })
+const AiSummaryDialog = dynamic(() => import("./round-dialogs").then((m) => m.AiSummaryDialog), { ssr: false })
 
 type RoundReportDetailContextResponse = {
   reports?: RoundReportRow[]
@@ -126,11 +130,14 @@ export default function RoundBulletinPage() {
   const [roundEditId, setRoundEditId] = useState("")
   const [roundEditName, setRoundEditName] = useState("")
   const [roundEditPost, setRoundEditPost] = useState("")
+  const [roundEditOperation, setRoundEditOperation] = useState("")
   const [roundEditStatus, setRoundEditStatus] = useState("Activa")
   const [roundEditFrequency, setRoundEditFrequency] = useState("Cada 30 minutos")
   const [roundEditInstructions, setRoundEditInstructions] = useState("")
   const [roundEditCheckpoints, setRoundEditCheckpoints] = useState<RoundCheckpoint[]>([])
   const [roundCheckpointOverrides, setRoundCheckpointOverrides] = useState<Record<string, RoundCheckpoint[]>>({})
+  const [roundOperationFilter, setRoundOperationFilter] = useState("TODAS")
+  const [roundStatusFilter, setRoundStatusFilter] = useState<"TODAS" | "ACTIVAS" | "INACTIVAS">("TODAS")
   const [isSavingRoundEdit, setIsSavingRoundEdit] = useState(false)
   const [deletingRoundId, setDeletingRoundId] = useState("")
   const [geofenceRadiusMeters, setGeofenceRadiusMeters] = useState(() => loadRoundSecurityConfig().geofenceRadiusMeters)
@@ -172,6 +179,7 @@ export default function RoundBulletinPage() {
     error: roundsContextError,
     reload,
   } = useRoundsContext({ includeReports: true, includeSecurityConfig: true, includeSessions: true, includeAuthorizedOperations: true })
+  const { operations: operationCatalog } = useOperationCatalogData()
 
   const roundsLoading = roundsContextRoundsLoading
   const reportsLoading = roundsContextReportsLoading
@@ -222,6 +230,15 @@ export default function RoundBulletinPage() {
   const canManualCheckpointValidation = (user?.roleLevel ?? 1) >= 4
   const canEditRoundReports = (user?.roleLevel ?? 1) >= 4
   const canManageRoundDefinitions = (user?.roleLevel ?? 1) >= 4
+  const operationOptions = useMemo(
+    () => Array.from(new Set(
+      (operationCatalog ?? [])
+        .filter((operation) => operation.isActive !== false)
+        .map((operation) => String(operation.operationName ?? "").trim())
+        .filter(Boolean)
+    )).sort((left, right) => left.localeCompare(right, "es", { sensitivity: "base" })),
+    [operationCatalog]
+  )
 
   const roundsWithCheckpointOverrides = useMemo(
     () => rounds.map((round) => {
@@ -532,43 +549,71 @@ export default function RoundBulletinPage() {
 
   const prioritizedRounds = useMemo(() => {
     const activeFirst = [...roundsWithCheckpointOverrides].sort((left, right) => {
-      const leftActive = String(left.status ?? "").trim().toLowerCase() === "activa" ? 0 : 1
-      const rightActive = String(right.status ?? "").trim().toLowerCase() === "activa" ? 0 : 1
+      const leftActive = isRoundActive(left) ? 0 : 1
+      const rightActive = isRoundActive(right) ? 0 : 1
       return leftActive - rightActive
     })
 
     // L4 sees all rounds
     if (roleLevel >= 4) return activeFirst
 
-    // L2/L3: filter by authorized operations (assigned by L4 via catalog)
-    if (roleLevel >= 2 && authorizedOperations.length > 0) {
-      const scoped = activeFirst.filter((round) => {
+    // L2/L3 only see definitions from their authorized operations.
+    if (roleLevel >= 2) {
+      return activeFirst.filter((round) => {
         const roundName = String(round.name ?? "").toLowerCase()
         const roundPost = String(round.post ?? "").toLowerCase()
+        const roundOperation = getRoundOperationLabel(round).toLowerCase()
         return authorizedOperations.some((op) => {
           const opName = op.operationName.toLowerCase()
           const clientName = op.clientName.toLowerCase()
           return (
+            (!!opName && roundOperation === opName) ||
             (!!clientName && roundPost.includes(clientName)) ||
             (!!opName && (roundPost.includes(opName) || roundName.includes(opName)))
           )
         })
       })
-      return scoped.length > 0 ? scoped : activeFirst
     }
 
-    // L1: filter by station scope tokens
+    // L1 only sees active definitions from the current station scope.
     if (isL1Operator) {
       if (l1ScopeTokens.length === 0) return []
-      const scoped = activeFirst.filter((round) => {
+      return activeFirst.filter((round) => {
+        if (!isRoundActive(round)) return false
         const haystack = `${String(round.name ?? "")} ${String(round.post ?? "")}`.toLowerCase()
         return l1ScopeTokens.some((token) => haystack.includes(token))
       })
-      return scoped.length > 0 ? scoped : activeFirst
     }
 
-    return activeFirst
+    return []
   }, [authorizedOperations, isL1Operator, l1ScopeTokens, roleLevel, roundsWithCheckpointOverrides])
+
+  const filteredRoundDefinitions = useMemo(() => {
+    return prioritizedRounds.filter((round) => {
+      const operationName = getRoundOperationLabel(round)
+      if (roundOperationFilter !== "TODAS" && operationName !== roundOperationFilter) return false
+      if (roundStatusFilter === "ACTIVAS" && !isRoundActive(round)) return false
+      if (roundStatusFilter === "INACTIVAS" && isRoundActive(round)) return false
+      return true
+    })
+  }, [prioritizedRounds, roundOperationFilter, roundStatusFilter])
+
+  const roundOperationGroups = useMemo(
+    () => groupRoundsByOperation(filteredRoundDefinitions),
+    [filteredRoundDefinitions]
+  )
+
+  const roundFilterOperations = useMemo(
+    () => Array.from(new Set(prioritizedRounds.map(getRoundOperationLabel)))
+      .sort((left, right) => {
+        if (left === "Sin operación asignada") return 1
+        if (right === "Sin operación asignada") return -1
+        return left.localeCompare(right, "es", { sensitivity: "base" })
+      }),
+    [prioritizedRounds]
+  )
+  const selectedRoundIsVisible = !activeRound || filteredRoundDefinitions.some((round) => String(round.id) === activeRoundId)
+  const activeRoundIsActive = Boolean(activeRound && isRoundActive(activeRound))
 
   const l1RoundTray = useMemo(() => {
     const now = Date.now()
@@ -932,7 +977,7 @@ export default function RoundBulletinPage() {
   }, [resolveRoundReportForHeavyActions, toast])
 
   const handleExportSingleExcel = useCallback(async (report: RoundReportRow) => {
-    const { exportToExcel } = await import("@/lib/export-utils")
+    const { exportToExcel } = await import("@/lib/excel-export-utils")
     const reportDate = getReportCreatedDate(report)
     const startedAt = getReportStartedDate(report)
     const endedAt = getReportEndedDate(report)
@@ -1004,7 +1049,7 @@ export default function RoundBulletinPage() {
   }, [toast])
 
   const handleExportSinglePdf = useCallback(async (report: RoundReportRow) => {
-    const { exportToPdf } = await import("@/lib/export-utils")
+    const { exportToPdf } = await import("@/lib/pdf-export-utils")
     const reportDate = getReportCreatedDate(report)
     const startedAt = getReportStartedDate(report)
     const endedAt = getReportEndedDate(report)
@@ -1292,7 +1337,8 @@ export default function RoundBulletinPage() {
     setRoundEditId(String(round.id ?? ""))
     setRoundEditName(String(round.name ?? ""))
     setRoundEditPost(String(round.post ?? ""))
-    setRoundEditStatus(String(round.status ?? "Activa") || "Activa")
+    setRoundEditOperation(getRoundOperationLabel(round) === "Sin operación asignada" ? "" : getRoundOperationLabel(round))
+    setRoundEditStatus(isRoundActive(round) ? "Activa" : "Inactiva")
     setRoundEditFrequency(String(round.frequency ?? "Cada 30 minutos") || "Cada 30 minutos")
     setRoundEditInstructions(String(round.instructions ?? ""))
     setRoundEditCheckpoints(normalizeRoundCheckpoints(round.checkpoints).map((cp) => ({ ...cp })))
@@ -1304,6 +1350,7 @@ export default function RoundBulletinPage() {
 
     const cleanName = roundEditName.trim()
     const cleanPost = roundEditPost.trim()
+    const cleanOperation = roundEditOperation.trim()
     const cleanCheckpoints = roundEditCheckpoints
       .map((cp, index) => ({
         ...cp,
@@ -1311,8 +1358,17 @@ export default function RoundBulletinPage() {
       }))
       .filter((cp) => String(cp.name ?? "").trim().length > 0)
 
-    if (!cleanName || !cleanPost) {
-      toast({ title: "Campos requeridos", description: "Nombre de ronda y puesto son obligatorios.", variant: "destructive" })
+    if (!cleanName || !cleanPost || !cleanOperation) {
+      toast({ title: "Campos requeridos", description: "Operación, nombre y puesto son obligatorios.", variant: "destructive" })
+      return
+    }
+    const selectedCatalogOperation = (operationCatalog ?? []).find((operation) => (
+      operation.isActive !== false
+      && String(operation.operationName ?? "").trim() === cleanOperation
+      && String(operation.clientName ?? "").trim() === cleanPost
+    ))
+    if (!selectedCatalogOperation?.id) {
+      toast({ title: "Combinación inválida", description: "Seleccione una operación y un puesto que existan juntos en el catálogo operativo.", variant: "destructive" })
       return
     }
 
@@ -1320,6 +1376,9 @@ export default function RoundBulletinPage() {
     const payload = toSnakeCaseKeys({
       name: cleanName,
       post: cleanPost,
+      operationId: cleanOperation,
+      operationCatalogId: selectedCatalogOperation.id,
+      puestoBase: cleanPost,
       status: roundEditStatus || "Activa",
       frequency: roundEditFrequency || "Cada 30 minutos",
       instructions: roundEditInstructions.trim() || null,
@@ -1349,7 +1408,7 @@ export default function RoundBulletinPage() {
       setIsSavingRoundEdit(false)
       toast({ title: "Error", description: "No se pudo actualizar la ronda.", variant: "destructive" })
     }
-  }, [canManageRoundDefinitions, reload, roundEditCheckpoints, roundEditFrequency, roundEditId, roundEditInstructions, roundEditName, roundEditPost, roundEditStatus, supabase, toast])
+  }, [canManageRoundDefinitions, operationCatalog, reload, roundEditCheckpoints, roundEditFrequency, roundEditId, roundEditInstructions, roundEditName, roundEditOperation, roundEditPost, roundEditStatus, supabase, toast])
 
   const handleDeleteRoundDefinition = useCallback(async (round: RoundRow | null) => {
     if (!canManageRoundDefinitions || !round) return
@@ -1690,6 +1749,10 @@ export default function RoundBulletinPage() {
 
     if (!activeRound) {
       toast({ title: "Seleccione una ronda", description: "Debe elegir una ronda antes de iniciar.", variant: "destructive" })
+      return
+    }
+    if (!selectedRoundIsVisible || !activeRoundIsActive) {
+      toast({ title: "Ronda no disponible", description: "Solo se pueden iniciar rondas activas dentro de su operación autorizada.", variant: "destructive" })
       return
     }
     if (!checkpointStateRef.current.length) {
@@ -2422,22 +2485,50 @@ export default function RoundBulletinPage() {
             onChange={handlePhotoFile}
           />
 
+          {canManageRoundDefinitions ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded border border-white/10 bg-black/30 p-3">
+              <div className="space-y-1">
+                <Label className="text-[10px] uppercase font-black text-white/70">Operación</Label>
+                <Select value={roundOperationFilter} onValueChange={setRoundOperationFilter}>
+                  <SelectTrigger className="bg-black/30 border-white/10"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="TODAS">Todas las operaciones</SelectItem>
+                    {roundFilterOperations.map((operationName) => (
+                      <SelectItem key={operationName} value={operationName}>{operationName}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-[10px] uppercase font-black text-white/70">Estado de ronda</Label>
+                <Select value={roundStatusFilter} onValueChange={(value) => setRoundStatusFilter(value as "TODAS" | "ACTIVAS" | "INACTIVAS")}>
+                  <SelectTrigger className="bg-black/30 border-white/10"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="TODAS">Activas e inactivas</SelectItem>
+                    <SelectItem value="ACTIVAS">Solo activas</SelectItem>
+                    <SelectItem value="INACTIVAS">Solo inactivas</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          ) : null}
+
           <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_auto_auto_auto] gap-3 items-end">
             <div className="space-y-1">
               <Label className="text-[10px] uppercase font-black text-white/70">{isL1Operator ? "Ronda del turno" : "Ronda"}</Label>
               <Select value={activeRoundId} onValueChange={handleRoundChange}>
                 <SelectTrigger className="bg-black/30 border-white/10"><SelectValue placeholder="Seleccione una ronda" /></SelectTrigger>
                 <SelectContent>
-                  {prioritizedRounds.map((round) => (
+                  {filteredRoundDefinitions.map((round) => (
                     <SelectItem key={round.id} value={String(round.id)}>
-                      {String(round.name ?? "Ronda")} - {String(round.post ?? "Puesto")}
+                      {isRoundActive(round) ? "" : "[Inactiva] "}{String(round.name ?? "Ronda")} - {String(round.post ?? "Puesto")}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
 
-            <Button type="button" onClick={handleStartBulletin} className="h-10 bg-primary text-black font-black uppercase" disabled={!activeRound || !!startedAt || pendingStartByQr}>
+            <Button type="button" onClick={handleStartBulletin} className="h-10 bg-primary text-black font-black uppercase" disabled={!selectedRoundIsVisible || !activeRoundIsActive || !!startedAt || pendingStartByQr}>
               {pendingStartByQr ? "Esperando punto..." : nfcSupported ? "Iniciar NFC" : isL1Operator ? "Inicio rapido" : "Iniciar QR"}
             </Button>
             <Button type="button" variant="outline" onClick={() => handleQrOpenChange(true)} className="h-10 border-white/20 text-white hover:bg-white/10 font-black uppercase gap-2">
@@ -2467,6 +2558,63 @@ export default function RoundBulletinPage() {
               </Button>
             ) : null}
           </div>
+
+          {canManageRoundDefinitions ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-white/60">Catálogo estructurado</p>
+                  <p className="text-[11px] text-white/40">{filteredRoundDefinitions.length} rondas en {roundOperationGroups.length} operaciones</p>
+                </div>
+                <Link href="/rounds/new">
+                  <Button type="button" variant="outline" className="h-9 border-primary/40 text-primary hover:bg-primary/10 font-black uppercase text-[10px]">
+                    <Plus className="w-3 h-3 mr-1" /> Nueva ronda
+                  </Button>
+                </Link>
+              </div>
+              {roundOperationGroups.length > 0 ? (
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+                  {roundOperationGroups.map((group) => (
+                    <div key={group.operationName} className="rounded border border-white/10 bg-black/25 overflow-hidden">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+                        <p className="text-sm font-black uppercase text-white">{group.operationName}</p>
+                        <div className="flex gap-2 text-[9px] font-black uppercase">
+                          <span className="rounded bg-emerald-400/15 px-2 py-1 text-emerald-300">{group.activeCount} activas</span>
+                          <span className="rounded bg-white/10 px-2 py-1 text-white/50">{group.inactiveCount} inactivas</span>
+                        </div>
+                      </div>
+                      <div className="divide-y divide-white/5">
+                        {group.rounds.map((round) => {
+                          const selected = String(round.id) === activeRoundId
+                          const active = isRoundActive(round)
+                          return (
+                            <button
+                              key={String(round.id)}
+                              type="button"
+                              onClick={() => handleRoundChange(String(round.id))}
+                              className={`w-full flex items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${selected ? "bg-primary/10" : "hover:bg-white/5"}`}
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate text-[11px] font-black uppercase text-white">{String(round.name ?? "Ronda")}</p>
+                                <p className="truncate text-[10px] uppercase text-white/45">{String(round.post ?? "Puesto")} · {String(round.frequency ?? "Sin frecuencia")}</p>
+                              </div>
+                              <span className={`shrink-0 rounded border px-2 py-1 text-[9px] font-black uppercase ${active ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300" : "border-white/10 bg-white/5 text-white/45"}`}>
+                                {active ? "Activa" : "Inactiva"}
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded border border-dashed border-white/15 p-6 text-center text-[11px] font-black uppercase text-white/40">
+                  No hay rondas para los filtros seleccionados.
+                </div>
+              )}
+            </div>
+          ) : null}
 
           {isL1Operator ? (
             <div className="rounded border border-cyan-400/30 bg-cyan-500/10 p-4 space-y-4">
@@ -3194,43 +3342,49 @@ export default function RoundBulletinPage() {
         </CardContent>
       </Card>
 
-      <QrScannerDialog
-        open={qrOpen}
-        onOpenChange={handleQrOpenChange}
-        pendingStartByQr={pendingStartByQr}
-        videoRef={videoRef}
-        isScanning={isScanning}
-        scanError={scanError}
-        qrSupported={qrSupported}
-        canManualCheckpointValidation={canManualCheckpointValidation}
-        qrInput={qrInput}
-        onQrInputChange={setQrInput}
-        onApplyManual={() => { if (qrInput.trim()) applyScannedValue(qrInput) }}
-      />
+      {qrOpen ? (
+        <QrScannerDialog
+          open
+          onOpenChange={handleQrOpenChange}
+          pendingStartByQr={pendingStartByQr}
+          videoRef={videoRef}
+          isScanning={isScanning}
+          scanError={scanError}
+          qrSupported={qrSupported}
+          canManualCheckpointValidation={canManualCheckpointValidation}
+          qrInput={qrInput}
+          onQrInputChange={setQrInput}
+          onApplyManual={() => { if (qrInput.trim()) applyScannedValue(qrInput) }}
+        />
+      ) : null}
 
-      <CheckpointCodeEditorDialog
-        open={checkpointCodeEditOpen}
-        onOpenChange={setCheckpointCodeEditOpen}
-        name={checkpointCodeEditName}
-        qrText={checkpointCodeEditQrText}
-        onQrTextChange={setCheckpointCodeEditQrText}
-        nfcText={checkpointCodeEditNfcText}
-        onNfcTextChange={setCheckpointCodeEditNfcText}
-        saving={checkpointCodeEditSaving}
-        onSave={() => void handleSaveCheckpointCodeOverride()}
-      />
+      {checkpointCodeEditOpen ? (
+        <CheckpointCodeEditorDialog
+          open
+          onOpenChange={setCheckpointCodeEditOpen}
+          name={checkpointCodeEditName}
+          qrText={checkpointCodeEditQrText}
+          onQrTextChange={setCheckpointCodeEditQrText}
+          nfcText={checkpointCodeEditNfcText}
+          onNfcTextChange={setCheckpointCodeEditNfcText}
+          saving={checkpointCodeEditSaving}
+          onSave={() => void handleSaveCheckpointCodeOverride()}
+        />
+      ) : null}
 
-      <QuickIncidentDialog
-        open={quickIncidentOpen}
-        onOpenChange={handleQuickIncidentDialogChange}
-        location={quickIncidentLocation}
-        type={quickIncidentType}
-        onTypeChange={setQuickIncidentType}
-        description={quickIncidentDescription}
-        onDescriptionChange={setQuickIncidentDescription}
-        saving={savingQuickIncident}
-        onSave={() => void handleSaveQuickIncident()}
-      />
+      {quickIncidentOpen ? (
+        <QuickIncidentDialog
+          open
+          onOpenChange={handleQuickIncidentDialogChange}
+          location={quickIncidentLocation}
+          type={quickIncidentType}
+          onTypeChange={setQuickIncidentType}
+          description={quickIncidentDescription}
+          onDescriptionChange={setQuickIncidentDescription}
+          saving={savingQuickIncident}
+          onSave={() => void handleSaveQuickIncident()}
+        />
+      ) : null}
 
       {isL1Operator && (startedAt || pendingStartByQr) ? (
         <Button
@@ -3242,72 +3396,85 @@ export default function RoundBulletinPage() {
         </Button>
       ) : null}
 
-      <HistoryTrackDialog
-        open={historyTrackOpen}
-        onOpenChange={setHistoryTrackOpen}
-        report={historyTrackReport}
-        track={historyTrack}
-        trackPath={historyTrackPath}
-        mapCenter={historyMapCenter}
-        mapMarkers={historyMapMarkers}
-        TacticalMapComponent={TacticalMap}
-        onDownloadGpx={downloadGpxFromReport}
-      />
+      {historyTrackOpen ? (
+        <HistoryTrackDialog
+          open
+          onOpenChange={setHistoryTrackOpen}
+          report={historyTrackReport}
+          track={historyTrack}
+          trackPath={historyTrackPath}
+          mapCenter={historyMapCenter}
+          mapMarkers={historyMapMarkers}
+          TacticalMapComponent={TacticalMap}
+          onDownloadGpx={downloadGpxFromReport}
+        />
+      ) : null}
 
-      <HistoryDetailDialog
-        open={historyDetailOpen}
-        onOpenChange={setHistoryDetailOpen}
-        report={historyDetailReport}
-        onOpenPhoto={handleOpenRoundPhoto}
-        onDownloadPhoto={handleDownloadRoundPhoto}
-        onDownloadAllPhotos={handleDownloadAllRoundPhotos}
-      />
+      {historyDetailOpen ? (
+        <HistoryDetailDialog
+          open
+          onOpenChange={setHistoryDetailOpen}
+          report={historyDetailReport}
+          onOpenPhoto={handleOpenRoundPhoto}
+          onDownloadPhoto={handleDownloadRoundPhoto}
+          onDownloadAllPhotos={handleDownloadAllRoundPhotos}
+        />
+      ) : null}
 
-      <HistoryEditDialog
-        open={historyEditOpen}
-        onOpenChange={setHistoryEditOpen}
-        roundName={historyEditRoundName}
-        onRoundNameChange={setHistoryEditRoundName}
-        postName={historyEditPostName}
-        onPostNameChange={setHistoryEditPostName}
-        officerName={historyEditOfficerName}
-        onOfficerNameChange={setHistoryEditOfficerName}
-        supervisorName={historyEditSupervisorName}
-        onSupervisorNameChange={setHistoryEditSupervisorName}
-        status={historyEditStatus}
-        onStatusChange={setHistoryEditStatus}
-        notes={historyEditNotes}
-        onNotesChange={setHistoryEditNotes}
-        saving={isSavingHistoryEdit}
-        onSave={() => void handleSaveRoundEdit()}
-      />
+      {historyEditOpen ? (
+        <HistoryEditDialog
+          open
+          onOpenChange={setHistoryEditOpen}
+          roundName={historyEditRoundName}
+          onRoundNameChange={setHistoryEditRoundName}
+          postName={historyEditPostName}
+          onPostNameChange={setHistoryEditPostName}
+          officerName={historyEditOfficerName}
+          onOfficerNameChange={setHistoryEditOfficerName}
+          supervisorName={historyEditSupervisorName}
+          onSupervisorNameChange={setHistoryEditSupervisorName}
+          status={historyEditStatus}
+          onStatusChange={setHistoryEditStatus}
+          notes={historyEditNotes}
+          onNotesChange={setHistoryEditNotes}
+          saving={isSavingHistoryEdit}
+          onSave={() => void handleSaveRoundEdit()}
+        />
+      ) : null}
 
-      <RoundEditDialog
-        open={roundEditOpen}
-        onOpenChange={setRoundEditOpen}
-        name={roundEditName}
-        onNameChange={setRoundEditName}
-        post={roundEditPost}
-        onPostChange={setRoundEditPost}
-        status={roundEditStatus}
-        onStatusChange={setRoundEditStatus}
-        frequency={roundEditFrequency}
-        onFrequencyChange={setRoundEditFrequency}
-        instructions={roundEditInstructions}
-        onInstructionsChange={setRoundEditInstructions}
-        checkpoints={roundEditCheckpoints}
-        onCheckpointsChange={setRoundEditCheckpoints}
-        saving={isSavingRoundEdit}
-        onSave={() => void handleSaveRoundDefinitionEdit()}
-      />
+      {roundEditOpen ? (
+        <RoundEditDialog
+          open
+          onOpenChange={setRoundEditOpen}
+          name={roundEditName}
+          onNameChange={setRoundEditName}
+          post={roundEditPost}
+          onPostChange={setRoundEditPost}
+          operationName={roundEditOperation}
+          operationOptions={operationOptions}
+          onOperationChange={setRoundEditOperation}
+          status={roundEditStatus}
+          onStatusChange={setRoundEditStatus}
+          frequency={roundEditFrequency}
+          onFrequencyChange={setRoundEditFrequency}
+          instructions={roundEditInstructions}
+          onInstructionsChange={setRoundEditInstructions}
+          checkpoints={roundEditCheckpoints}
+          onCheckpointsChange={setRoundEditCheckpoints}
+          saving={isSavingRoundEdit}
+          onSave={() => void handleSaveRoundDefinitionEdit()}
+        />
+      ) : null}
 
-      <AiSummaryDialog
-        open={aiSummaryOpen}
-        onOpenChange={setAiSummaryOpen}
-        reportCode={aiSummaryReportCode}
-        loading={!!aiSummaryLoadingId}
-        text={aiSummaryText}
-      />
+      {aiSummaryOpen ? (
+        <AiSummaryDialog
+          open
+          onOpenChange={setAiSummaryOpen}
+          reportCode={aiSummaryReportCode}
+          loading={!!aiSummaryLoadingId}
+          text={aiSummaryText}
+        />
+      ) : null}
     </div>
   )
 }

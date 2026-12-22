@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { buildSingleSupervisionPdfData } from "@/app/(dashboard)/supervision/supervision-helpers"
 import { isClientPortalMode, normalizePermissions } from "@/lib/access-control"
-import { createPdfBlob } from "@/lib/export-utils"
+import { createPdfBlob } from "@/lib/pdf-export-utils"
 import { createEmptyManagedTeamScope } from "@/lib/manager-hierarchy"
 import { getBearerTokenFromRequest } from "@/lib/request-supabase"
 import { getAuthenticatedActor } from "@/lib/server-auth"

@@ -63,9 +63,40 @@ function hasRoundReportSupervisorCompatColumnError(message?: string) {
   return normalized.includes("supervisor_name") || normalized.includes("supervisor_id")
 }
 
+function isRoundOperationReferenceCompatError(message?: string) {
+  const normalized = String(message ?? "").toLowerCase()
+  return normalized.includes("operation_catalog_id")
+    || normalized.includes("operation_catalog")
+}
+
 type RoundReportFilterQuery<TQuery> = {
   eq: (column: string, value: string) => TQuery
   in: (column: string, values: string[]) => TQuery
+}
+
+async function loadRoundsWithFallback(client: ReturnType<typeof createRequestSupabaseClient>) {
+  const relational = await client
+    .from("rounds")
+    .select("id,name,post,status,frequency,instructions,checkpoints,operation_id,puesto_base,operation_catalog_id,operation_catalog:operation_catalog_id(id,operation_name,client_name)")
+    .order("name", { ascending: true })
+
+  if (!relational.error) {
+    return { ...relational, warnings: [] as string[] }
+  }
+
+  if (!isRoundOperationReferenceCompatError(relational.error.message)) {
+    return { ...relational, warnings: [] as string[] }
+  }
+
+  const legacy = await client
+    .from("rounds")
+    .select("id,name,post,status,frequency,instructions,checkpoints,operation_id,puesto_base")
+    .order("name", { ascending: true })
+
+  return {
+    ...legacy,
+    warnings: [`rounds_operation_reference_fallback:${String(relational.error.message ?? "unknown")}`],
+  }
 }
 
 function applyRoundReportIdFilter<TQuery extends RoundReportFilterQuery<TQuery>>(
@@ -237,11 +268,10 @@ export async function GET(request: Request) {
 
     if (includeRounds) {
       jobs.push(
-        client
-          .from("rounds")
-          .select("id,name,post,status,frequency,instructions,checkpoints")
-          .order("name", { ascending: true })
-          .then(({ data, error: queryError }) => ({ key: "rounds", data, error: queryError }))
+        loadRoundsWithFallback(client).then(({ data, error: queryError, warnings: roundWarnings }) => {
+          warnings.push(...roundWarnings)
+          return { key: "rounds", data, error: queryError }
+        })
       )
     }
 

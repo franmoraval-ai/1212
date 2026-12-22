@@ -1,10 +1,9 @@
 import type {NextConfig} from 'next';
-import {withSentryConfig} from '@sentry/nextjs';
+import {withSentryConfig} from '@sentry/nextjs/config';
 
 const nextConfig: NextConfig = {
   // Keep Next.js tracing scoped to this project when a parent lockfile exists.
   outputFileTracingRoot: process.cwd(),
-  eslint: { ignoreDuringBuilds: true },
   typescript: { tsconfigPath: './tsconfig.json' },
   productionBrowserSourceMaps: false,
   images: {

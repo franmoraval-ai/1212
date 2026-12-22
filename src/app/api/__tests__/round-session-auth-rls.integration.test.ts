@@ -49,6 +49,9 @@ create table public.round_sessions (
   officer_id text not null,
   officer_name text,
   supervisor_id text,
+  attendance_log_id uuid,
+  station_device_id uuid,
+  device_user_id uuid,
   status text,
   started_at timestamptz,
   expected_end_at timestamptz,
@@ -638,8 +641,8 @@ integrationDescribe("round sessions with local Supabase Auth and RLS", () => {
     }
     const startPath = "/api/rounds/sessions/start"
     const startedResponse = await startRoundSession(routeRequest(startBody, userA.token, startPath))
-    expect(startedResponse.status).toBe(200)
     const started = await startedResponse.json()
+    expect(startedResponse.status, JSON.stringify(started)).toBe(200)
     expect(started).toMatchObject({ ok: true })
     expect(typeof started.sessionId).toBe("string")
     sessionId = started.sessionId

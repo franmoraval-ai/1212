@@ -93,3 +93,14 @@ Monitoreo de entregas en HO Data:
 
 Nota:
 - Este proyecto ya no usa Firebase/App Hosting como flujo de despliegue.
+
+## Validación local y de producción
+
+- Suite estándar: `npm run lint`, `npm run test` y `npm run build`.
+- Integraciones locales con PostgreSQL/Docker: `npm run test:integration:local`.
+  - Requiere Docker Desktop y el contenedor local `1212-idempotency-pg` en `127.0.0.1:55432`.
+  - La suite estándar conserva estas pruebas deshabilitadas para no depender de Docker.
+- Smoke productivo: `npm run smoke:auth`, `npm run smoke:l1-l4` y `npm run smoke:l2-l3`.
+  - Los comandos consumen `.env.local` y crean datos temporales que cada script limpia al finalizar.
+- Después de desplegar, use [PRODUCTION_SMOKE_CHECKLIST_L1_L4.md](docs/PRODUCTION_SMOKE_CHECKLIST_L1_L4.md).
+- Para incidentes de autenticación, RLS o esquema, use [SUPABASE_INCIDENT_RUNBOOK.md](docs/SUPABASE_INCIDENT_RUNBOOK.md).

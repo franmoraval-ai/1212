@@ -63,10 +63,12 @@ import {
   type SupervisionChecklistEntry,
   type SupervisionChecklistStatus,
 } from "./supervision-helpers"
-import { SupervisionHistory } from "./supervision-history"
-
 const TacticalMap = dynamic(
   () => import("@/components/ui/tactical-map").then((m) => m.TacticalMap),
+  { ssr: false }
+)
+const SupervisionHistory = dynamic(
+  () => import("./supervision-history").then((m) => m.SupervisionHistory),
   { ssr: false }
 )
 
@@ -1207,7 +1209,7 @@ export default function SupervisionPage() {
   }
 
   const handleExportExcel = async () => {
-    const { exportToExcel } = await import("@/lib/export-utils")
+    const { exportToExcel } = await import("@/lib/excel-export-utils")
     const detailedReports = await fetchDetailedReportsByIds(visibleReports.map((report) => String(report.id ?? "")))
     const detailedById = new Map(detailedReports.map((report) => [String(report.id ?? ""), report]))
 
@@ -1291,7 +1293,7 @@ export default function SupervisionPage() {
   }
 
   const handleExportPdf = async () => {
-    const { exportToPdf } = await import("@/lib/export-utils")
+    const { exportToPdf } = await import("@/lib/pdf-export-utils")
     const detailedReports = await fetchDetailedReportsByIds(visibleReports.map((report) => String(report.id ?? "")))
     const detailedById = new Map(detailedReports.map((report) => [String(report.id ?? ""), report]))
     const rows = visibleReports.map((summaryReport) => {
@@ -1322,7 +1324,7 @@ export default function SupervisionPage() {
   }
 
   const handleExportSingleExcel = async (report: Record<string, unknown>) => {
-    const { exportToExcel } = await import("@/lib/export-utils")
+    const { exportToExcel } = await import("@/lib/excel-export-utils")
     const detailedReport = String(report.id ?? "").trim()
       ? (await fetchDetailedReportsByIds([String(report.id ?? "")]))[0] ?? report
       : report
@@ -1405,7 +1407,7 @@ export default function SupervisionPage() {
   }
 
   const handleExportSinglePdf = async (report: Record<string, unknown>) => {
-    const { exportToPdf } = await import("@/lib/export-utils")
+    const { exportToPdf } = await import("@/lib/pdf-export-utils")
     const detailedReport = String(report.id ?? "").trim()
       ? (await fetchDetailedReportsByIds([String(report.id ?? "")]))[0] ?? report
       : report
@@ -1908,7 +1910,7 @@ export default function SupervisionPage() {
         </div>
 
         <TabsContent value="list">
-          <SupervisionHistory
+          {activeTab === "list" ? <SupervisionHistory
             reports={renderedReports}
             totalReports={visibleReports.length}
             reportsLoading={reportsLoading}
@@ -1926,7 +1928,7 @@ export default function SupervisionPage() {
             onEdit={handleOpenEdit}
             onDelete={setDeleteId}
             onLoadMore={() => void handleLoadMoreReports()}
-          />
+          /> : null}
         </TabsContent>
 
         <TabsContent value="new" className="space-y-6">

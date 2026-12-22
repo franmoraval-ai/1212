@@ -263,7 +263,7 @@ export default function WeaponsPage() {
   }
 
   const handleExportExcel = async () => {
-    const { exportToExcel } = await import("@/lib/export-utils")
+    const { exportToExcel } = await import("@/lib/excel-export-utils")
     const toExport = filteredWeapons.length ? filteredWeapons : weapons || []
     const rows = toExport.map((w) => ({
       modelo: w.model || "—",
@@ -288,7 +288,7 @@ export default function WeaponsPage() {
   }
 
   const handleExportPdf = async () => {
-    const { exportToPdf } = await import("@/lib/export-utils")
+    const { exportToPdf } = await import("@/lib/pdf-export-utils")
     const toExport = filteredWeapons.length ? filteredWeapons : weapons || []
     const rows = (toExport as any[]).map((w: any) => [
       String(w.model || "—").slice(0, 20),

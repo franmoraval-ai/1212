@@ -856,7 +856,7 @@ export default function SupervisionAgrupadaPage() {
   const handleExportGroupedExcel = async () => {
     if (isExportingExcel) return
     setIsExportingExcel(true)
-    const { exportToExcel } = await import("@/lib/export-utils")
+    const { exportToExcel } = await import("@/lib/excel-export-utils")
     try {
       const rowsData = await fetchDetailedRowsByIds(filtered.map((r) => r.id))
       const rows = rowsData.map((r) => {
@@ -953,7 +953,7 @@ export default function SupervisionAgrupadaPage() {
   const handleExportDetailedPdf = async () => {
     if (isExportingPdf) return
     setIsExportingPdf(true)
-    const { exportToPdf } = await import("@/lib/export-utils")
+    const { exportToPdf } = await import("@/lib/pdf-export-utils")
     try {
       const rowsData = await fetchDetailedRowsByIds(filtered.map((r) => r.id))
 
@@ -998,7 +998,7 @@ export default function SupervisionAgrupadaPage() {
   const handleExportRoundsExcel = async () => {
     if (isExportingExcel) return
     setIsExportingExcel(true)
-    const { exportToExcel } = await import("@/lib/export-utils")
+    const { exportToExcel } = await import("@/lib/excel-export-utils")
     try {
       const detailedRows = await fetchDetailedRoundRowsByIds(filteredRoundReports.map((row) => String(row.id ?? "")))
       const detailedById = new Map(detailedRows.map((row) => [String(row.id ?? ""), row]))
@@ -1069,7 +1069,7 @@ export default function SupervisionAgrupadaPage() {
   const handleExportRoundsPdf = async () => {
     if (isExportingPdf) return
     setIsExportingPdf(true)
-    const { exportToPdf } = await import("@/lib/export-utils")
+    const { exportToPdf } = await import("@/lib/pdf-export-utils")
     try {
       const detailedRows = await fetchDetailedRoundRowsByIds(filteredRoundReports.map((row) => String(row.id ?? "")))
       const detailedById = new Map(detailedRows.map((row) => [String(row.id ?? ""), row]))

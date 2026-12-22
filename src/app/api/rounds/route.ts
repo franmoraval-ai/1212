@@ -5,7 +5,7 @@ import { getAuthenticatedActor, isDirector } from "@/lib/server-auth"
 
 const ROUND_WRITE_FIELDS = new Set([
   "id", "name", "post", "status", "frequency", "lng", "lat", "checkpoints",
-  "operation_id", "puesto_base", "instructions", "created_at",
+  "operation_id", "operation_catalog_id", "puesto_base", "instructions", "created_at",
 ])
 const ROUND_PATCH_FIELDS = new Set([...ROUND_WRITE_FIELDS].filter((field) => field !== "created_at"))
 const CHECKPOINT_FIELDS = new Set(["name", "qrCodes", "qr_codes", "nfcCodes", "nfc_codes", "lat", "lng"])
@@ -135,6 +135,15 @@ function validateRoundDto(body: unknown, mode: "post" | "patch"): ValidationResu
     }
     payload.id = body.id.trim()
   }
+  if ("operation_catalog_id" in body) {
+    if (body.operation_catalog_id === null) {
+      payload.operation_catalog_id = null
+    } else if (typeof body.operation_catalog_id !== "string" || !UUID_PATTERN.test(body.operation_catalog_id.trim())) {
+      return { ok: false, error: "operation_catalog_id debe ser un UUID válido." }
+    } else {
+      payload.operation_catalog_id = body.operation_catalog_id.trim()
+    }
+  }
   if (mode === "post" && "created_at" in body) {
     if (typeof body.created_at !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(body.created_at) || !Number.isFinite(Date.parse(body.created_at))) {
       return { ok: false, error: "created_at debe ser una fecha ISO válida." }
@@ -199,6 +208,34 @@ function isPostWithinScopes(post: string, scopes: string[]) {
   return scopes.some((scope) => stationMatchesAssigned(candidate, scope))
 }
 
+function isOperationWithinScopes(operationId: string, scopes: string[]) {
+  const normalized = normalizeText(operationId).toLowerCase()
+  if (!normalized) return true
+  return scopes.some((scope) => {
+    const { operationName } = splitAssignedScope(scope)
+    return normalizeText(operationName).toLowerCase() === normalized
+  })
+}
+
+function isMissingOperationReferenceColumn(message: string) {
+  const normalized = String(message ?? "").toLowerCase()
+  return normalized.includes("operation_catalog_id")
+    && (normalized.includes("column") || normalized.includes("schema cache"))
+}
+
+async function resolveOperationCatalogReference(
+  admin: { from: (table: string) => any },
+  operationCatalogId: string
+) {
+  if (!operationCatalogId) return { row: null, error: null }
+  const result = await admin
+    .from("operation_catalog")
+    .select("id,operation_name,client_name")
+    .eq("id", operationCatalogId)
+    .maybeSingle()
+  return { row: result.data as { id: string; operation_name: string; client_name: string } | null, error: result.error }
+}
+
 export async function POST(request: Request) {
   const { admin, actor, error, status } = await getAuthenticatedActor(request)
   if (!admin || !actor) {
@@ -214,15 +251,37 @@ export async function POST(request: Request) {
     const validation = validateRoundDto(body, "post")
     if (!validation.ok) return NextResponse.json({ error: validation.error }, { status: 400 })
     const roundPost = String(validation.payload.post)
+    const operationCatalogId = normalizeText(validation.payload.operation_catalog_id)
+    const operationReference = await resolveOperationCatalogReference(admin, operationCatalogId)
+    if (operationReference.error) {
+      return NextResponse.json({ error: "No se pudo validar la operación de la ronda." }, { status: 500 })
+    }
+    if (operationCatalogId && !operationReference.row) {
+      return NextResponse.json({ error: "La operación seleccionada no existe." }, { status: 400 })
+    }
+    if (operationReference.row) {
+      if (normalizeText(operationReference.row.client_name).toLowerCase() !== roundPost.toLowerCase()) {
+        return NextResponse.json({ error: "El puesto no pertenece a la operación seleccionada." }, { status: 400 })
+      }
+      validation.payload.operation_id = normalizeText(operationReference.row.operation_name)
+    }
 
     if (!isDirector(actor)) {
       const scopes = await loadActorScopedAssignments(admin, { userId: actor.userId, assigned: actor.assigned })
-      if (!isPostWithinScopes(roundPost, scopes)) {
-        return NextResponse.json({ error: "El puesto de la ronda está fuera de su dominio autorizado." }, { status: 403 })
+      if (
+        !isPostWithinScopes(roundPost, scopes)
+        || !isOperationWithinScopes(String(validation.payload.operation_id ?? ""), scopes)
+      ) {
+        return NextResponse.json({ error: "La operación o el puesto de la ronda está fuera de su dominio autorizado." }, { status: 403 })
       }
     }
 
-    const { error: insertError } = await admin.from("rounds").insert(validation.payload)
+    let insertError = (await admin.from("rounds").insert(validation.payload)).error
+    if (insertError && operationCatalogId && isMissingOperationReferenceColumn(String(insertError.message ?? ""))) {
+      const legacyPayload = { ...validation.payload }
+      delete legacyPayload.operation_catalog_id
+      insertError = (await admin.from("rounds").insert(legacyPayload)).error
+    }
     if (insertError) {
       const message = String(insertError.message ?? "No se pudo crear la ronda.")
       const errorStatus = message.toLowerCase().includes("duplicate") ? 409 : 500
@@ -255,13 +314,30 @@ export async function PATCH(request: Request) {
     const validation = validateRoundDto(body, "patch")
     if (!validation.ok) return NextResponse.json({ error: validation.error }, { status: 400 })
     const payload = validation.payload
+    const operationCatalogId = normalizeText(payload.operation_catalog_id)
+    const operationReference = await resolveOperationCatalogReference(admin, operationCatalogId)
+    if (operationReference.error) {
+      return NextResponse.json({ error: "No se pudo validar la operación de la ronda." }, { status: 500 })
+    }
+    if (operationCatalogId && !operationReference.row) {
+      return NextResponse.json({ error: "La operación seleccionada no existe." }, { status: 400 })
+    }
+    if (operationReference.row) {
+      payload.operation_id = normalizeText(operationReference.row.operation_name)
+      if (
+        payload.post
+        && normalizeText(operationReference.row.client_name).toLowerCase() !== normalizeText(payload.post).toLowerCase()
+      ) {
+        return NextResponse.json({ error: "El puesto no pertenece a la operación seleccionada." }, { status: 400 })
+      }
+    }
 
     if (!isDirector(actor)) {
       const { data: currentRound, error: currentRoundError } = await admin
         .from("rounds")
-        .select("post")
+        .select("post,operation_id")
         .eq("id", id)
-        .maybeSingle<{ post: string | null }>()
+        .maybeSingle<{ post: string | null; operation_id: string | null }>()
 
       if (currentRoundError) {
         return NextResponse.json({ error: "No se pudo validar el puesto actual de la ronda." }, { status: 500 })
@@ -269,17 +345,27 @@ export async function PATCH(request: Request) {
 
       const currentPost = normalizeText(currentRound?.post)
       const nextPost = normalizeText(payload.post ?? currentPost)
+      const nextOperation = normalizeText(payload.operation_id ?? currentRound?.operation_id)
       if (!currentPost || !nextPost) {
         return NextResponse.json({ error: "No se pudo determinar el puesto de la ronda." }, { status: 400 })
       }
 
       const scopes = await loadActorScopedAssignments(admin, { userId: actor.userId, assigned: actor.assigned })
-      if (!isPostWithinScopes(currentPost, scopes) || !isPostWithinScopes(nextPost, scopes)) {
-        return NextResponse.json({ error: "El puesto de la ronda está fuera de su dominio autorizado." }, { status: 403 })
+      if (
+        !isPostWithinScopes(currentPost, scopes)
+        || !isPostWithinScopes(nextPost, scopes)
+        || !isOperationWithinScopes(nextOperation, scopes)
+      ) {
+        return NextResponse.json({ error: "La operación o el puesto de la ronda está fuera de su dominio autorizado." }, { status: 403 })
       }
     }
 
-    const { error: updateError } = await admin.from("rounds").update(payload).eq("id", id)
+    let updateError = (await admin.from("rounds").update(payload).eq("id", id)).error
+    if (updateError && operationCatalogId && isMissingOperationReferenceColumn(String(updateError.message ?? ""))) {
+      const legacyPayload = { ...payload }
+      delete legacyPayload.operation_catalog_id
+      updateError = (await admin.from("rounds").update(legacyPayload).eq("id", id)).error
+    }
     if (updateError) {
       return NextResponse.json({ error: String(updateError.message ?? "No se pudo actualizar la ronda.") }, { status: 500 })
     }

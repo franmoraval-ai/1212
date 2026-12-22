@@ -14,7 +14,10 @@ import { DELETE, PATCH, POST } from "@/app/api/rounds/route"
 
 const ROUND_ID = "550e8400-e29b-41d4-a716-446655440000"
 
-function createAdminStub(currentRoundPost = "Casa Pavas") {
+function createAdminStub(
+  currentRoundPost = "Casa Pavas",
+  operationCatalog = { id: "650e8400-e29b-41d4-a716-446655440000", operation_name: "BCR", client_name: "Casa Pavas" }
+) {
   const inserts: unknown[] = []
   const updates: unknown[] = []
   const deletes: unknown[] = []
@@ -40,10 +43,17 @@ function createAdminStub(currentRoundPost = "Casa Pavas") {
                 return this
               },
               maybeSingle() {
+                const requestedId = filters.find((filter) => filter.column === "id")?.value
                 queries.push({ table, operation: "select-maybeSingle", filters: [...filters] })
                 filters.length = 0
                 if (table === "rounds") {
                   return Promise.resolve({ data: { post: currentRoundPost }, error: null })
+                }
+                if (table === "operation_catalog") {
+                  return Promise.resolve({
+                    data: requestedId === operationCatalog.id ? operationCatalog : null,
+                    error: null,
+                  })
                 }
                 return Promise.resolve({ data: null, error: null })
               },
@@ -250,7 +260,40 @@ describe("/api/rounds", () => {
     const body = await response.json()
 
     expect(response.status).toBe(403)
-    expect(body).toMatchObject({ error: "El puesto de la ronda está fuera de su dominio autorizado." })
+    expect(body).toMatchObject({ error: "La operación o el puesto de la ronda está fuera de su dominio autorizado." })
+    expect(admin.inserts).toHaveLength(0)
+  })
+
+  it("rejects L2/L3 operation metadata outside the authorized operation", async () => {
+    const admin = createAdminStub()
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: admin.client,
+      actor: {
+        uid: "auth-l2",
+        userId: "local-l2",
+        email: "supervisor@demo.test",
+        status: "Activo",
+        assigned: "BCR | Casa Pavas",
+        roleLevel: 2,
+        customPermissions: [],
+      },
+      error: null,
+      status: 200,
+    })
+
+    const response = await POST(new Request("http://localhost/api/rounds", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: ROUND_ID,
+        name: "Ronda manipulada",
+        post: "Casa Pavas",
+        operation_id: "INS",
+        status: "Activa",
+      }),
+    }))
+
+    expect(response.status).toBe(403)
     expect(admin.inserts).toHaveLength(0)
   })
 
@@ -282,6 +325,7 @@ describe("/api/rounds", () => {
       error: null,
       status: 200,
     })
+
     const createdAt = "2026-11-02T12:00:00.000Z"
     const response = await POST(new Request("http://localhost/api/rounds", {
       method: "POST",
@@ -302,6 +346,62 @@ describe("/api/rounds", () => {
       }),
     })])
     expect((admin.inserts[0] as { values: Record<string, unknown> }).values).not.toHaveProperty("created_at")
+  })
+
+  it("persists the canonical operation catalog reference for new rounds", async () => {
+    const admin = createAdminStub()
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: admin.client,
+      actor: { uid: "auth-l4", userId: "local-l4", email: "director@demo.test", status: "Activo", assigned: null, roleLevel: 4, customPermissions: [] },
+      error: null,
+      status: 200,
+    })
+
+    const operationCatalogId = "650e8400-e29b-41d4-a716-446655440000"
+    const response = await POST(new Request("http://localhost/api/rounds", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: ROUND_ID,
+        name: "Ronda Norte",
+        post: "Casa Pavas",
+        operation_id: "texto legado alterado",
+        operation_catalog_id: operationCatalogId,
+        status: "Activa",
+      }),
+    }))
+
+    expect(response.status).toBe(200)
+    expect(admin.inserts[0]).toEqual(expect.objectContaining({
+      values: expect.objectContaining({
+        operation_id: "BCR",
+        operation_catalog_id: operationCatalogId,
+      }),
+    }))
+  })
+
+  it("rejects a post that does not belong to the selected operation", async () => {
+    const admin = createAdminStub()
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: admin.client,
+      actor: { uid: "auth-l4", userId: "local-l4", email: "director@demo.test", status: "Activo", assigned: null, roleLevel: 4, customPermissions: [] },
+      error: null,
+      status: 200,
+    })
+
+    const response = await POST(new Request("http://localhost/api/rounds", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Ronda Norte",
+        post: "Otro Puesto",
+        operation_catalog_id: "650e8400-e29b-41d4-a716-446655440000",
+        status: "Activa",
+      }),
+    }))
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ error: "El puesto no pertenece a la operación seleccionada." })
   })
 
   it("does not persist a manipulated but valid created_at value", async () => {

@@ -256,7 +256,7 @@ export default function InternalNotesPage() {
       return
     }
 
-    const { exportToPdf } = await import("@/lib/export-utils")
+    const { exportToPdf } = await import("@/lib/pdf-export-utils")
     const rows = sortedNotes.map((note) => {
       const status = String(note.status ?? "abierta") as NoteStatus
       const statusLabel = status === "resuelta" ? "Resuelta" : status === "en_proceso" ? "En proceso" : "Abierta"

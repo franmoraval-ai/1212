@@ -297,7 +297,7 @@ export default function IncidentsPage() {
   }
 
   const handleExportExcel = async () => {
-    const { exportToExcel } = await import("@/lib/export-utils")
+    const { exportToExcel } = await import("@/lib/excel-export-utils")
     const rows = filteredIncidents.map((i) => ({
       fecha: formatIncidentDate(i.time ?? i.createdAt),
       tipo: i.incidentType || "—",
@@ -330,7 +330,7 @@ export default function IncidentsPage() {
   }
 
   const handleExportPdf = async () => {
-    const { exportToPdf } = await import("@/lib/export-utils")
+    const { exportToPdf } = await import("@/lib/pdf-export-utils")
     const rows = filteredIncidents.map((i) => [
       formatIncidentDate(i.time ?? i.createdAt),
       String(i.incidentType ?? "—").slice(0, 20),
