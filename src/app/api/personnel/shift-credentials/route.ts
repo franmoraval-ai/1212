@@ -17,11 +17,13 @@ export async function POST(request: Request) {
       userId?: string
       shiftPin?: string
       shiftNfcCode?: string
+      preserveShiftPin?: boolean
     }
 
     const userId = String(body.userId ?? "").trim()
     const shiftPin = String(body.shiftPin ?? "").replace(/\D/g, "")
     const shiftNfcCode = normalizeShiftNfcCode(body.shiftNfcCode)
+    const preserveShiftPin = body.preserveShiftPin === true
 
     if (!userId) {
       return NextResponse.json({ error: "Falta userId." }, { status: 400 })
@@ -39,7 +41,7 @@ export async function POST(request: Request) {
     const { error: updateError } = await admin
       .from("users")
       .update({
-        shift_pin_hash: shiftPin ? hashShiftPin(shiftPin) : null,
+        ...(preserveShiftPin ? {} : { shift_pin_hash: shiftPin ? hashShiftPin(shiftPin) : null }),
         shift_nfc_code: shiftNfcCode || null,
       })
       .eq("id", userId)

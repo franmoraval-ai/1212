@@ -188,9 +188,12 @@ export default function PersonnelPage() {
   const [credentialDialogOpen, setCredentialDialogOpen] = useState(false)
   const [credentialUserId, setCredentialUserId] = useState("")
   const [credentialUserLabel, setCredentialUserLabel] = useState("")
+  const [credentialPersonnelCode, setCredentialPersonnelCode] = useState("")
+  const [credentialAssigned, setCredentialAssigned] = useState("")
   const [credentialShiftPin, setCredentialShiftPin] = useState("")
   const [credentialShiftNfcCode, setCredentialShiftNfcCode] = useState("")
   const [credentialSaving, setCredentialSaving] = useState(false)
+  const [credentialIssuing, setCredentialIssuing] = useState(false)
   const [stationAuthorizationDialogOpen, setStationAuthorizationDialogOpen] = useState(false)
   const [stationAuthorizationUserId, setStationAuthorizationUserId] = useState("")
   const [stationAuthorizationUserLabel, setStationAuthorizationUserLabel] = useState("")
@@ -728,6 +731,8 @@ export default function PersonnelPage() {
   const handleOpenCredentialDialog = (person: Record<string, unknown>) => {
     setCredentialUserId(String(person.id ?? ""))
     setCredentialUserLabel(String(person.firstName ?? person.email ?? "Oficial"))
+    setCredentialPersonnelCode(String(person.personnelCode ?? ""))
+    setCredentialAssigned(String(person.assigned ?? ""))
     setCredentialShiftPin("")
     setCredentialShiftNfcCode("")
     setCredentialDialogOpen(true)
@@ -836,6 +841,82 @@ export default function PersonnelPage() {
     toast({ title: "Credenciales actualizadas", description: "PIN/NFC de relevo guardados correctamente." })
     void reload(false)
     setCredentialDialogOpen(false)
+  }
+
+  const issueNfcCredential = async () => {
+      if (!credentialUserId || !nfcSupported) {
+        toast({ title: "NFC no disponible", description: "Use Chrome Android sobre HTTPS para escribir la tarjeta.", variant: "destructive" })
+        return
+      }
+
+      const NdefCtor = (window as unknown as {
+        NDEFReader?: new () => {
+          write: (message: { records: Array<{ recordType: string; data: string }> }) => Promise<void>
+        }
+      }).NDEFReader
+      if (!NdefCtor) {
+        toast({ title: "NFC no disponible", description: "El navegador no soporta escritura NFC.", variant: "destructive" })
+        return
+      }
+
+      const bytes = crypto.getRandomValues(new Uint8Array(18))
+      const token = `HO-NFC-${Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("").toUpperCase()}`
+      setCredentialIssuing(true)
+      try {
+        const reader = new NdefCtor()
+        await reader.write({
+          records: [{
+            recordType: "text",
+            data: JSON.stringify({
+              version: 1,
+              type: "officer_shift_card",
+              token,
+              officerName: credentialUserLabel,
+              personnelCode: credentialPersonnelCode,
+            }),
+          }],
+        })
+
+        const response = await fetchWithAuthRetry("/api/personnel/shift-credentials", {
+          method: "POST",
+          body: JSON.stringify({
+            userId: credentialUserId,
+            shiftNfcCode: token,
+            preserveShiftPin: true,
+          }),
+        })
+        const result = await response.json().catch(() => ({})) as { error?: string }
+        if (!response.ok) throw new Error(String(result.error ?? "No se pudo vincular la tarjeta al oficial."))
+
+        setCredentialShiftNfcCode(token)
+        toast({ title: "Tarjeta NFC emitida", description: "La credencial quedó escrita y vinculada al oficial." })
+        void reload(false)
+      } catch (error) {
+        toast({ title: "No se pudo emitir", description: error instanceof Error ? error.message : "Acerque nuevamente la tarjeta.", variant: "destructive" })
+      } finally {
+        setCredentialIssuing(false)
+      }
+  }
+
+  const printNfcCredentialCard = () => {
+      const popup = window.open("", "_blank", "width=720,height=480")
+      if (!popup) {
+        toast({ title: "Ventana bloqueada", description: "Permita ventanas emergentes para imprimir la tarjeta.", variant: "destructive" })
+        return
+      }
+      const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#039;",
+      })[character] ?? character)
+      popup.document.write(`<!doctype html><html><head><title>Credencial NFC</title><style>
+        @page { size: 86mm 54mm; margin: 0; } body { margin:0; font-family:Arial,sans-serif; background:#fff; }
+        .card { box-sizing:border-box; width:86mm; height:54mm; padding:6mm; color:#0a0a0a; border:2mm solid #c5a059; position:relative; }
+        .brand { font-size:11px; font-weight:900; letter-spacing:1.6px; color:#1e3a8a; } .name { margin-top:8mm; font-size:20px; font-weight:900; text-transform:uppercase; }
+        .role { margin-top:1.5mm; font-size:11px; font-weight:700; } .code { position:absolute; left:6mm; bottom:6mm; font-size:10px; letter-spacing:1px; }
+        .nfc { position:absolute; right:6mm; bottom:6mm; border:1.5px solid #0a0a0a; border-radius:4px; padding:3mm; font-weight:900; font-size:10px; }
+      </style></head><body><div class="card"><div class="brand">HO SEGURIDAD</div><div class="name">${escapeHtml(credentialUserLabel)}</div><div class="role">OFICIAL L1 · ${escapeHtml(credentialAssigned || "PUESTO ASIGNADO")}</div><div class="code">${escapeHtml(credentialPersonnelCode || credentialUserId.slice(0, 8))}</div><div class="nfc">NFC · RELEVO</div></div></body></html>`)
+      popup.document.close()
+      popup.focus()
+      popup.print()
   }
 
   const handleOpenStationAuthorizationDialog = useCallback(async (person: Record<string, unknown>) => {
@@ -1200,6 +1281,24 @@ export default function PersonnelPage() {
                   {credentialNfcScanning ? <Loader2 className="w-4 h-4 animate-spin" /> : <SmartphoneNfc className="w-4 h-4" />}
                 </Button>
               </div>
+            </div>
+            <div className="rounded border border-cyan-400/20 bg-cyan-400/10 p-3 space-y-2">
+              <p className="text-[10px] uppercase font-black text-cyan-200">Emisión de tarjeta NFC</p>
+              <p className="text-[10px] leading-4 text-white/60">
+                Acerque una tarjeta compatible. Se escribirá una credencial única con nombre y código del oficial; el PIN existente se conservará.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" onClick={() => void issueNfcCredential()} disabled={credentialIssuing || !nfcSupported} className="h-9 bg-cyan-300 text-black font-black uppercase text-[10px]">
+                  {credentialIssuing ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <SmartphoneNfc className="w-3.5 h-3.5 mr-1" />}
+                  Escribir tarjeta
+                </Button>
+                <Button type="button" variant="outline" onClick={printNfcCredentialCard} className="h-9 border-white/20 text-white font-black uppercase text-[10px]">
+                  Imprimir tarjeta
+                </Button>
+              </div>
+              <p className="text-[9px] uppercase text-white/40">
+                La tarjeta NFC sirve para entrada/relevo. Si se pierde, emita otra: el código anterior quedará revocado al guardar.
+              </p>
             </div>
           </div>
           <DialogFooter>
