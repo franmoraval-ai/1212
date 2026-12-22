@@ -1907,7 +1907,7 @@ export default function PersonnelPage() {
             {attendanceMessage ? <p className="text-[10px] uppercase font-black text-amber-300">{attendanceMessage}</p> : null}
           </CardHeader>
           <CardContent className="px-0">
-            <div className="space-y-3 px-4 pb-4 md:hidden">
+            <div className="space-y-3 px-4 pb-4 xl:hidden">
               {loading ? (
                 <div className="py-16 flex justify-center"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>
               ) : renderedPersonnel.length === 0 ? (
@@ -1972,7 +1972,7 @@ export default function PersonnelPage() {
                 )
               })}
             </div>
-            <div className="hidden overflow-x-auto md:block">
+            <div className="hidden overflow-x-auto xl:block">
               {loading ? (
                 <div className="p-20 flex justify-center">
                   <Loader2 className="w-8 h-8 animate-spin text-primary" />
