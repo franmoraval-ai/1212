@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 
 export const STATION_DEVICE_COOKIE = "ho_station_device"
 export const STATION_DEVICE_COOKIE_MAX_AGE = 60 * 60 * 24 * 365
+export const STATION_DEVICE_ENROLLMENT_TTL_MS = 30 * 60 * 1000
 
 export type StationDeviceRecord = {
   id: string
@@ -24,6 +25,14 @@ type StationDeviceRow = {
 
 export function createStationDeviceToken() {
   return randomBytes(32).toString("base64url")
+}
+
+export function createStationDeviceEnrollmentToken() {
+  return randomBytes(32).toString("base64url")
+}
+
+export function hashStationDeviceEnrollmentToken(token: string) {
+  return createHash("sha256").update(`ho-station-enrollment:${String(token ?? "").trim()}`).digest("hex")
 }
 
 export function hashStationDeviceToken(token: string) {

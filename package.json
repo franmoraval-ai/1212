@@ -45,6 +45,7 @@
     "lucide-react": "^0.577.0",
     "mapbox-gl": "^3.9.4",
     "next": "^15.5.29",
+    "qrcode.react": "^4.2.0",
     "react": "^19.2.1",
     "react-day-picker": "^9.11.3",
     "react-dom": "^19.2.1",

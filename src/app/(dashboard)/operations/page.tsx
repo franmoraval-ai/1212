@@ -17,6 +17,7 @@ import { useToast } from "@/hooks/use-toast"
 import { fetchInternalApi } from "@/lib/internal-api"
 import { Building2, Cpu, Loader2, Pencil, Plus, RadioTower, ShieldCheck, Smartphone, Trash2, UserRound, Users, X } from "lucide-react"
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog"
+import { QRCodeSVG } from "qrcode.react"
 
 type OperationCatalogRow = {
   id: string
@@ -101,6 +102,11 @@ export default function OperationsPage() {
   const [profileDeviceRegistered, setProfileDeviceRegistered] = useState(false)
   const [profileDeviceBoundHere, setProfileDeviceBoundHere] = useState(false)
   const [profileDeviceBinding, setProfileDeviceBinding] = useState(false)
+  const [enrollmentOfficers, setEnrollmentOfficers] = useState<StationAuthorizationOfficer[]>([])
+  const [enrollmentOfficerId, setEnrollmentOfficerId] = useState("")
+  const [enrollmentUrl, setEnrollmentUrl] = useState("")
+  const [enrollmentExpiresAt, setEnrollmentExpiresAt] = useState("")
+  const [enrollmentGenerating, setEnrollmentGenerating] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<OperationCatalogRow | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
 
@@ -492,10 +498,51 @@ export default function OperationsPage() {
     setProfileNotes(String(existing?.notes ?? "").trim())
     setProfileDeviceRegistered(false)
     setProfileDeviceBoundHere(false)
+    setEnrollmentOfficerId("")
+    setEnrollmentUrl("")
+    setEnrollmentExpiresAt("")
     setProfileError(null)
     setProfileDialogOpen(true)
     void loadProfileDeviceBinding(String(item.id ?? ""))
-  }, [loadProfileDeviceBinding, stationProfilesMap])
+    void fetchWithAuthRetry(`/api/station-authorizations?operationCatalogId=${encodeURIComponent(item.id)}`, { method: "GET" })
+      .then(async (response) => {
+        const result = await response.json().catch(() => ({})) as { officers?: StationAuthorizationOfficer[] }
+        setEnrollmentOfficers(response.ok && Array.isArray(result.officers)
+          ? result.officers.filter((officer) => officer.isAuthorized)
+          : [])
+      })
+      .catch(() => setEnrollmentOfficers([]))
+  }, [fetchWithAuthRetry, loadProfileDeviceBinding, stationProfilesMap])
+
+  const handleGenerateEnrollment = useCallback(async () => {
+    if (!selectedProfileOperation?.id || !enrollmentOfficerId || !profileDeviceLabel.trim()) {
+      setProfileError("Seleccione oficial L1 e indique la etiqueta del celular.")
+      return
+    }
+    setEnrollmentGenerating(true)
+    setProfileError(null)
+    try {
+      const response = await fetchWithAuthRetry("/api/station-device/enroll", {
+        method: "POST",
+        body: JSON.stringify({
+          operationCatalogId: selectedProfileOperation.id,
+          officerUserId: enrollmentOfficerId,
+          deviceLabel: profileDeviceLabel.trim(),
+        }),
+      })
+      const result = await response.json().catch(() => ({})) as { error?: string; enrollmentUrl?: string; expiresAt?: string }
+      if (!response.ok || !result.enrollmentUrl) {
+        setProfileError(String(result.error ?? "No se pudo generar el QR."))
+        return
+      }
+      setEnrollmentUrl(result.enrollmentUrl)
+      setEnrollmentExpiresAt(String(result.expiresAt ?? ""))
+    } catch {
+      setProfileError("No se pudo generar el QR.")
+    } finally {
+      setEnrollmentGenerating(false)
+    }
+  }, [enrollmentOfficerId, fetchWithAuthRetry, profileDeviceLabel, selectedProfileOperation?.id])
 
   const handleBindCurrentDevice = useCallback(async () => {
     if (!selectedProfileOperation?.id || !profileDeviceLabel.trim()) {
@@ -1105,6 +1152,43 @@ export default function OperationsPage() {
                   </Button>
                 ) : null}
               </div>
+            </div>
+
+            <div className="rounded border border-primary/20 bg-primary/10 p-4 space-y-3">
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-widest text-primary">Vinculación remota recomendada</p>
+                <p className="mt-1 text-[10px] leading-4 text-white/60">
+                  Genere un QR de 30 minutos para que el celular ingrese únicamente con su cuenta L1 autorizada. No requiere iniciar sesión L4 en el celular.
+                </p>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-[10px] uppercase font-black text-white/70">Cuenta L1 del puesto</Label>
+                <Select value={enrollmentOfficerId} onValueChange={setEnrollmentOfficerId}>
+                  <SelectTrigger className="bg-black/30 border-white/10"><SelectValue placeholder="Seleccione oficial autorizado" /></SelectTrigger>
+                  <SelectContent>
+                    {enrollmentOfficers.map((officer) => (
+                      <SelectItem key={officer.id} value={officer.id}>{officer.name} · {officer.email}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <Button
+                type="button"
+                className="h-9 bg-primary text-black font-black uppercase text-[10px]"
+                onClick={() => void handleGenerateEnrollment()}
+                disabled={enrollmentGenerating || !profileDeviceLabel.trim() || !enrollmentOfficerId}
+              >
+                {enrollmentGenerating ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <Smartphone className="w-3.5 h-3.5 mr-1" />}
+                Generar QR por 30 minutos
+              </Button>
+              {enrollmentUrl ? (
+                <div className="flex flex-col items-center gap-2 rounded border border-white/10 bg-white p-4 text-black">
+                  <QRCodeSVG value={enrollmentUrl} size={220} level="H" marginSize={2} />
+                  <p className="text-center text-[10px] font-black uppercase">Escanear desde el celular corporativo</p>
+                  {enrollmentExpiresAt ? <p className="text-[10px]">Vence: {new Date(enrollmentExpiresAt).toLocaleString()}</p> : null}
+                </div>
+              ) : null}
+              <p className="text-[9px] uppercase text-white/40">Uso único. Si vence o se revoca, genere uno nuevo.</p>
             </div>
 
             <div className="rounded border border-white/10 bg-black/25 p-4 space-y-3">
