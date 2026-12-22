@@ -175,6 +175,7 @@ export default function PersonnelPage() {
   const [isSendingAlert, setIsSendingAlert] = useState(false)
   const [searchTerm, setSearchTerm] = useState("")
   const [filterLevel, setFilterLevel] = useState<string>("TODOS")
+  const [filterStatus, setFilterStatus] = useState<"TODOS" | "ACTIVO" | "INACTIVO">("TODOS")
   const [visiblePersonnelLimit, setVisiblePersonnelLimit] = useState(PERSONNEL_RENDER_PAGE_SIZE)
   const [selectedOperation, setSelectedOperation] = useState("")
   const [selectedPost, setSelectedPost] = useState("")
@@ -376,16 +377,22 @@ export default function PersonnelPage() {
   const filteredPersonnel = (personnel ?? []).filter((p) => {
     const matchSearch = !searchTerm.trim() ||
       (String(p.firstName ?? "").toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (String(p.email ?? "").toLowerCase().includes(searchTerm.toLowerCase()))
+      (String(p.email ?? "").toLowerCase().includes(searchTerm.toLowerCase())) ||
+      (String(p.personnelCode ?? "").toLowerCase().includes(searchTerm.toLowerCase())) ||
+      (String(p.assigned ?? "").toLowerCase().includes(searchTerm.toLowerCase()))
     const matchLevel = filterLevel === "TODOS" || String(getRoleLevel(p as unknown as Record<string, unknown>)) === filterLevel
-    return matchSearch && matchLevel
+    const status = String(p.status ?? "Activo").toLowerCase()
+    const matchStatus = filterStatus === "TODOS"
+      || (filterStatus === "ACTIVO" && ["activo", "active", ""].includes(status))
+      || (filterStatus === "INACTIVO" && ["inactivo", "inactive"].includes(status))
+    return matchSearch && matchLevel && matchStatus
   })
   const renderedPersonnel = filteredPersonnel.slice(0, visiblePersonnelLimit)
   const canLoadMorePersonnel = visiblePersonnelLimit < filteredPersonnel.length
 
   useEffect(() => {
     setVisiblePersonnelLimit(PERSONNEL_RENDER_PAGE_SIZE)
-  }, [searchTerm, filterLevel])
+  }, [searchTerm, filterLevel, filterStatus])
 
   const filteredPreregisteredPersonnel = useMemo(() => {
     const query = normalizePersonKey(searchTerm)
@@ -1469,12 +1476,12 @@ export default function PersonnelPage() {
           </p>
         </div>
         
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">
           <Input
             placeholder="Nombre, email, código, cédula..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-[200px] h-10 bg-white/5 border-white/20 text-white placeholder:text-white/40 text-[10px]"
+            className="h-10 min-w-[180px] flex-1 bg-white/5 border-white/20 text-white placeholder:text-white/40 text-[10px] md:w-[230px] md:flex-none"
           />
           <Select value={filterLevel} onValueChange={setFilterLevel}>
             <SelectTrigger className="w-[120px] h-10 border-white/20 text-white bg-white/5">
@@ -1482,10 +1489,21 @@ export default function PersonnelPage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="TODOS">Todos</SelectItem>
+              <SelectItem value="0">Cliente</SelectItem>
               <SelectItem value="1">L1 Oficial</SelectItem>
               <SelectItem value="2">L2 Supervisor</SelectItem>
               <SelectItem value="3">L3 Gerente</SelectItem>
               <SelectItem value="4">L4 Director</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={filterStatus} onValueChange={(value) => setFilterStatus(value as "TODOS" | "ACTIVO" | "INACTIVO")}>
+            <SelectTrigger className="w-[120px] h-10 border-white/20 text-white bg-white/5">
+              <SelectValue placeholder="Estado" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="TODOS">Todo estado</SelectItem>
+              <SelectItem value="ACTIVO">Activos</SelectItem>
+              <SelectItem value="INACTIVO">Inactivos</SelectItem>
             </SelectContent>
           </Select>
           <Button variant="outline" size="sm" onClick={handleExportExcel} className="border-white/20 text-white hover:bg-white/10 h-10 gap-2">
@@ -1807,9 +1825,9 @@ export default function PersonnelPage() {
         </Card>
       ) : null}
 
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        <div className="grid grid-cols-2 lg:grid-cols-1 gap-4 lg:col-span-1">
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-6">
+      <div className="space-y-6">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
             <div className="text-[9px] font-black text-emerald-400 uppercase tracking-widest mb-1">EN LINEA AHORA</div>
             <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
               {onlinePersonnel.length}
@@ -1818,31 +1836,31 @@ export default function PersonnelPage() {
               {onlinePersonnel.slice(0, 3).map((p) => String(p.firstName || "").trim() || "Sin nombre").join(", ") || "Sin usuarios conectados"}
             </div>
           </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-6">
+          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
             <div className="text-[9px] font-black text-primary uppercase tracking-widest mb-1">L4 DIRECTIVOS</div>
             <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
               {personnel?.filter((p) => getRoleLevel(p as unknown as Record<string, unknown>) === 4).length || 0}
             </div>
           </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-6">
+          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
             <div className="text-[9px] font-black text-[#1E3A8A] uppercase tracking-widest mb-1">L3 GERENTES</div>
             <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
               {personnel?.filter((p) => getRoleLevel(p as unknown as Record<string, unknown>) === 3).length || 0}
             </div>
           </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-6">
+          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
             <div className="text-[9px] font-black text-green-600 uppercase tracking-widest mb-1">L2 SUPERVISORES</div>
             <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
               {personnel?.filter((p) => getRoleLevel(p as unknown as Record<string, unknown>) === 2).length || 0}
             </div>
           </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-6">
+          <Card className="hidden bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5 lg:block">
             <div className="text-[9px] font-black text-white/50 uppercase tracking-widest mb-1">OFICIALES L1</div>
             <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
               {personnel?.filter((p) => getRoleLevel(p as unknown as Record<string, unknown>) === 1).length || 0}
             </div>
           </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-6">
+          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
             <div className="text-[9px] font-black text-cyan-300 uppercase tracking-widest mb-1">HORAS L1 30D</div>
             <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
               {attendanceLoading ? "..." : formatHoursValue(attendanceSummary?.summary.totalWorkedHours ?? 0)}
@@ -1851,7 +1869,7 @@ export default function PersonnelPage() {
               Promedio por oficial: {formatHoursValue(attendanceSummary?.summary.averageWorkedHours ?? 0)}
             </div>
           </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-6">
+          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
             <div className="text-[9px] font-black text-amber-300 uppercase tracking-widest mb-1">DÍAS LABORADOS 30D</div>
             <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
               {attendanceLoading ? "..." : attendanceSummary?.summary.totalWorkedDays ?? 0}
@@ -1862,13 +1880,99 @@ export default function PersonnelPage() {
           </Card>
         </div>
 
-        <Card className="lg:col-span-3 bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md overflow-hidden">
+        <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md overflow-hidden">
           <CardHeader className="pb-4 px-4 md:px-6">
-            <CardTitle className="text-lg md:text-xl font-black text-white uppercase tracking-tight italic">OFICIALES REGISTRADOS</CardTitle>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <CardTitle className="text-lg md:text-xl font-black text-white uppercase tracking-tight italic">Equipo de guardas</CardTitle>
+                <p className="mt-1 text-[10px] uppercase text-white/45">
+                  {filteredPersonnel.length} visibles de {personnel?.length ?? 0} perfiles
+                </p>
+              </div>
+              {(searchTerm || filterLevel !== "TODOS" || filterStatus !== "TODOS") ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-8 border-white/15 text-[9px] font-black uppercase text-white/60"
+                  onClick={() => {
+                    setSearchTerm("")
+                    setFilterLevel("TODOS")
+                    setFilterStatus("TODOS")
+                  }}
+                >
+                  Limpiar filtros
+                </Button>
+              ) : null}
+            </div>
             {attendanceMessage ? <p className="text-[10px] uppercase font-black text-amber-300">{attendanceMessage}</p> : null}
           </CardHeader>
           <CardContent className="px-0">
-            <div className="overflow-x-auto">
+            <div className="space-y-3 px-4 pb-4 md:hidden">
+              {loading ? (
+                <div className="py-16 flex justify-center"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>
+              ) : renderedPersonnel.length === 0 ? (
+                <div className="rounded border border-dashed border-white/15 p-8 text-center text-[10px] font-black uppercase text-white/40">
+                  Ningún usuario coincide con los filtros.
+                </div>
+              ) : renderedPersonnel.map((person) => {
+                const attendance = attendanceByOfficer.get(String(person.id ?? ""))
+                const roleLevel = getRoleLevel(person as unknown as Record<string, unknown>)
+                const active = ["activo", "active", ""].includes(String(person.status ?? "Activo").toLowerCase())
+                return (
+                  <div key={String(person.id)} className="rounded border border-white/10 bg-black/25 p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <Avatar className="h-10 w-10 border border-white/10 bg-black">
+                          <AvatarFallback className="text-primary font-black text-xs">{String(person.firstName ?? "")[0]}</AvatarFallback>
+                        </Avatar>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-black uppercase text-white">{String(person.firstName ?? "Sin nombre")}</p>
+                          <p className="text-[9px] font-mono uppercase text-primary">{String(person.personnelCode || `ID ${String(person.id).slice(0, 8).toUpperCase()}`)}</p>
+                          <p className="truncate text-[9px] text-white/45">{String(person.email ?? "")}</p>
+                        </div>
+                      </div>
+                      <span className={`shrink-0 rounded px-2 py-1 text-[9px] font-black uppercase ${active ? "bg-emerald-400/15 text-emerald-200" : "bg-white/10 text-white/45"}`}>
+                        L{roleLevel} · {active ? "Activo" : "Inactivo"}
+                      </span>
+                    </div>
+                    <p className="mt-3 text-[10px] uppercase text-white/55">{String(person.assigned || "Sin puesto base")}</p>
+                    <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                      <div className="rounded bg-white/[0.04] p-2">
+                        <p className="text-[8px] uppercase text-white/40">Horas 30D</p>
+                        <p className="text-xs font-black text-white">{formatHoursValue(attendance?.totalWorkedHours ?? 0)}</p>
+                      </div>
+                      <div className="rounded bg-white/[0.04] p-2">
+                        <p className="text-[8px] uppercase text-white/40">Turnos</p>
+                        <p className="text-xs font-black text-white">{attendance?.completedShifts ?? 0}</p>
+                      </div>
+                      <div className="rounded bg-white/[0.04] p-2">
+                        <p className="text-[8px] uppercase text-white/40">Presencia</p>
+                        <p className="text-[10px] font-black text-white">{isUserOnlineNow(person as unknown as Record<string, unknown>) ? "En línea" : "Fuera"}</p>
+                      </div>
+                    </div>
+                    <div className="mt-3 grid grid-cols-2 gap-2">
+                      {roleLevel <= 3 ? (
+                        <Button onClick={() => void handleOpenStationAuthorizationDialog(person as unknown as Record<string, unknown>)} type="button" variant="outline" className="h-9 border-cyan-400/20 bg-cyan-400/10 text-[9px] font-black uppercase text-cyan-100">
+                          <ShieldCheck className="w-3.5 h-3.5 mr-1" /> {roleLevel === 1 ? "Puestos" : "Operaciones"}
+                        </Button>
+                      ) : null}
+                      {roleLevel === 1 ? (
+                        <Button onClick={() => handleOpenCredentialDialog(person as unknown as Record<string, unknown>)} type="button" variant="outline" className="h-9 border-white/15 text-[9px] font-black uppercase text-white">
+                          <SmartphoneNfc className="w-3.5 h-3.5 mr-1" /> Credencial
+                        </Button>
+                      ) : null}
+                      <Button onClick={() => openOfficerProfile(person as unknown as Record<string, unknown>)} type="button" variant="outline" className="h-9 border-white/15 text-[9px] font-black uppercase text-white">
+                        Ver detalle
+                      </Button>
+                      <Button onClick={() => void handleUpdateStatus(String(person.id ?? ""), active ? "Inactivo" : "Activo")} type="button" variant="outline" className={`h-9 text-[9px] font-black uppercase ${active ? "border-red-400/20 text-red-200" : "border-emerald-400/20 text-emerald-200"}`}>
+                        {active ? "Pausar" : "Activar"}
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+            <div className="hidden overflow-x-auto md:block">
               {loading ? (
                 <div className="p-20 flex justify-center">
                   <Loader2 className="w-8 h-8 animate-spin text-primary" />
