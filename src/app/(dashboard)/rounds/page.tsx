@@ -138,6 +138,10 @@ export default function RoundBulletinPage() {
   const [roundCheckpointOverrides, setRoundCheckpointOverrides] = useState<Record<string, RoundCheckpoint[]>>({})
   const [roundOperationFilter, setRoundOperationFilter] = useState("TODAS")
   const [roundStatusFilter, setRoundStatusFilter] = useState<"TODAS" | "ACTIVAS" | "INACTIVAS">("TODAS")
+  const [showRoundMonitoring, setShowRoundMonitoring] = useState(false)
+  const [showRoundCatalog, setShowRoundCatalog] = useState(false)
+  const [showRoundSettings, setShowRoundSettings] = useState(false)
+  const [showHistoryFilters, setShowHistoryFilters] = useState(false)
   const [isSavingRoundEdit, setIsSavingRoundEdit] = useState(false)
   const [deletingRoundId, setDeletingRoundId] = useState("")
   const [geofenceRadiusMeters, setGeofenceRadiusMeters] = useState(() => loadRoundSecurityConfig().geofenceRadiusMeters)
@@ -319,7 +323,7 @@ export default function RoundBulletinPage() {
     return reports.filter((report) => belongsToCurrentUser(report))
   }, [authorizedOperations, reports, roleLevel, user])
 
-  const activeRoundSessions = useMemo(() => {
+  const visibleRoundSessions = useMemo(() => {
     if (roleLevel < 3) return [] as RoundSessionRow[]
 
     return roundSessions
@@ -330,6 +334,17 @@ export default function RoundBulletinPage() {
         return rightAt - leftAt
       })
   }, [roleLevel, roundSessions])
+  const activeRoundSessionCutoff = Date.now() - 24 * 60 * 60 * 1000
+  const activeRoundSessions = useMemo(
+    () => visibleRoundSessions.filter((session) => {
+      const updatedAt = getDateFromUnknown(session.updatedAt ?? session.updated_at)
+        ?? getRoundSessionLastScanDate(session)
+        ?? getRoundSessionStartedDate(session)
+      return Boolean(updatedAt && updatedAt.getTime() >= activeRoundSessionCutoff)
+    }),
+    [activeRoundSessionCutoff, visibleRoundSessions]
+  )
+  const staleRoundSessions = visibleRoundSessions.length - activeRoundSessions.length
 
   const queuedRoundSessionSummary = useMemo(() => {
     const counts = { start: 0, event: 0, finish: 0 }
@@ -2289,9 +2304,31 @@ export default function RoundBulletinPage() {
 
       <Card className="bg-[#0c0c0c] border-white/5">
         <CardHeader>
-          <CardTitle className="text-sm font-black uppercase tracking-wider text-white">Nueva boleta</CardTitle>
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <div>
+              <CardTitle className="text-sm font-black uppercase tracking-wider text-white">Flujo de boleta</CardTitle>
+              <p className="mt-1 text-[10px] uppercase text-white/45">Seleccione la ronda, ejecútela y cierre la evidencia desde una sola pantalla.</p>
+            </div>
+            {!isL1Operator ? (
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" onClick={() => setShowRoundMonitoring((open) => !open)} className={`h-8 text-[10px] font-black uppercase ${showRoundMonitoring ? "border-emerald-300/40 bg-emerald-400/10 text-emerald-200" : "border-white/15 text-white/65"}`}>
+                  Monitoreo ({activeRoundSessions.length}{staleRoundSessions > 0 ? ` + ${staleRoundSessions} antiguas` : ""})
+                </Button>
+                {canManageRoundDefinitions ? (
+                  <Button type="button" variant="outline" onClick={() => setShowRoundCatalog((open) => !open)} className={`h-8 text-[10px] font-black uppercase ${showRoundCatalog ? "border-primary/40 bg-primary/10 text-primary" : "border-white/15 text-white/65"}`}>
+                    Catálogo ({prioritizedRounds.length})
+                  </Button>
+                ) : null}
+                {canEditFraudConfig ? (
+                  <Button type="button" variant="outline" onClick={() => setShowRoundSettings((open) => !open)} className={`h-8 text-[10px] font-black uppercase ${showRoundSettings ? "border-cyan-300/40 bg-cyan-400/10 text-cyan-200" : "border-white/15 text-white/65"}`}>
+                    Antifraude
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </CardHeader>
-        <CardContent className="space-y-5">
+        <CardContent className="flex flex-col gap-5">
           {isL1Operator ? (
             <div className="rounded border border-cyan-400/30 bg-gradient-to-br from-cyan-500/15 via-cyan-400/10 to-transparent p-4 space-y-4">
               <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
@@ -2337,7 +2374,7 @@ export default function RoundBulletinPage() {
             </div>
           ) : null}
 
-          {roleLevel >= 3 ? (
+          {roleLevel >= 3 && showRoundMonitoring ? (
             <div className="rounded border border-emerald-400/20 bg-emerald-500/10 p-4 space-y-3">
               <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
                 <div className="space-y-1">
@@ -2351,8 +2388,14 @@ export default function RoundBulletinPage() {
                 </div>
               </div>
 
+              {staleRoundSessions > 0 ? (
+                <div className="rounded border border-amber-300/20 bg-amber-400/10 px-3 py-2 text-[10px] font-black uppercase text-amber-100">
+                  {staleRoundSessions} sesiones sin actividad en 24 horas quedaron fuera del monitoreo vigente. Conservan historial y pueden revisarse en boletas.
+                </div>
+              ) : null}
+
               {activeRoundSessions.length === 0 ? (
-                <p className="text-[11px] uppercase text-white/65">No hay rondas en curso visibles con su alcance actual.</p>
+                <p className="text-[11px] uppercase text-white/65">No hay rondas recientes en curso dentro de su alcance actual.</p>
               ) : (
                 <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
                   {activeRoundSessions.slice(0, 6).map((session) => {
@@ -2402,7 +2445,7 @@ export default function RoundBulletinPage() {
             </div>
           ) : null}
 
-          {canEditFraudConfig && (
+          {canEditFraudConfig && showRoundSettings && (
             <div className="rounded border border-cyan-500/30 bg-cyan-500/10 p-3 space-y-3">
               <p className="text-[10px] font-black uppercase text-cyan-200">Config geofencing y antifraude (L4)</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
@@ -2485,6 +2528,19 @@ export default function RoundBulletinPage() {
             onChange={handlePhotoFile}
           />
 
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { number: 1, label: "Seleccionar ronda", complete: Boolean(activeRound && activeRoundIsActive) },
+              { number: 2, label: "Ejecutar checkpoints", complete: Boolean(startedAt) },
+              { number: 3, label: "Cerrar boleta", complete: false },
+            ].map((step) => (
+              <div key={step.number} className={`rounded border px-3 py-2 ${step.complete ? "border-primary/35 bg-primary/10" : "border-white/10 bg-black/20"}`}>
+                <p className={`text-[9px] font-black uppercase ${step.complete ? "text-primary" : "text-white/40"}`}>Paso {step.number}</p>
+                <p className={`mt-1 text-[10px] font-black uppercase leading-4 ${step.complete ? "text-white" : "text-white/55"}`}>{step.label}</p>
+              </div>
+            ))}
+          </div>
+
           {canManageRoundDefinitions ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded border border-white/10 bg-black/30 p-3">
               <div className="space-y-1">
@@ -2517,7 +2573,7 @@ export default function RoundBulletinPage() {
             <div className="space-y-1">
               <Label className="text-[10px] uppercase font-black text-white/70">{isL1Operator ? "Ronda del turno" : "Ronda"}</Label>
               <Select value={activeRoundId} onValueChange={handleRoundChange}>
-                <SelectTrigger className="bg-black/30 border-white/10"><SelectValue placeholder="Seleccione una ronda" /></SelectTrigger>
+                <SelectTrigger disabled={filteredRoundDefinitions.length === 0} className="bg-black/30 border-white/10"><SelectValue placeholder={filteredRoundDefinitions.length === 0 ? "No hay rondas disponibles" : "Seleccione una ronda"} /></SelectTrigger>
                 <SelectContent>
                   {filteredRoundDefinitions.map((round) => (
                     <SelectItem key={round.id} value={String(round.id)}>
@@ -2526,6 +2582,12 @@ export default function RoundBulletinPage() {
                   ))}
                 </SelectContent>
               </Select>
+              {filteredRoundDefinitions.length === 0 ? (
+                <p className="text-[10px] uppercase font-black text-amber-300">
+                  No existe una definición operativa para iniciar esta boleta.
+                  {canManageRoundDefinitions ? " Cree una ronda o ajuste los filtros." : " Solicite a un administrador que configure la ronda del puesto."}
+                </p>
+              ) : null}
             </div>
 
             <Button type="button" onClick={handleStartBulletin} className="h-10 bg-primary text-black font-black uppercase" disabled={!selectedRoundIsVisible || !activeRoundIsActive || !!startedAt || pendingStartByQr}>
@@ -2559,7 +2621,7 @@ export default function RoundBulletinPage() {
             ) : null}
           </div>
 
-          {canManageRoundDefinitions ? (
+          {canManageRoundDefinitions && showRoundCatalog ? (
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -3048,11 +3110,15 @@ export default function RoundBulletinPage() {
       </Card>
 
       <Card className="bg-[#0c0c0c] border-white/5">
-        <CardHeader>
+        <CardHeader className="flex flex-row items-center justify-between gap-3">
           <CardTitle className="text-sm font-black uppercase tracking-wider text-white">{isL1Operator ? "Mis boletas" : "Historial de boletas"}</CardTitle>
+          <Button type="button" variant="outline" className="h-8 border-white/15 text-white/65 font-black uppercase text-[10px]" onClick={() => setShowHistoryFilters((open) => !open)}>
+            {showHistoryFilters ? "Ocultar filtros" : "Filtrar historial"}
+          </Button>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-7 gap-2">
+          {showHistoryFilters ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-7 gap-2">
             <div className="space-y-1">
               <Label className="text-[10px] uppercase font-black text-white/60">Fecha desde</Label>
               <Input
@@ -3124,7 +3190,8 @@ export default function RoundBulletinPage() {
                 Limpiar filtros
               </Button>
             </div>
-          </div>
+            </div>
+          ) : null}
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[10px] uppercase font-black text-white/50">Rango rapido:</span>

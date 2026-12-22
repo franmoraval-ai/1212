@@ -93,6 +93,8 @@ export type RoundSessionRow = {
   checkpoints_completed?: number
   lastScanAt?: string | Date | { toDate?: () => Date }
   last_scan_at?: string | Date | { toDate?: () => Date }
+  updatedAt?: string | Date | { toDate?: () => Date }
+  updated_at?: string | Date | { toDate?: () => Date }
 }
 
 export type CheckpointState = {
