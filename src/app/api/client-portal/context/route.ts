@@ -252,7 +252,7 @@ export async function GET(request: Request) {
       rounds: rounds.length,
       roundCompliance: checkpointsTotal > 0 ? Math.round((checkpointsCompleted / checkpointsTotal) * 100) : 0,
       completedShifts: attendance.filter((row) => Boolean(row.checkOutAt)).length,
-      openShifts: attendance.filter((row) => !row.checkOutAt).length,
+      openShifts: postCoverage.filter((row) => row.status === "EN_TURNO").length,
       coveredPosts: postCoverage.filter((row) => row.status === "EN_TURNO").length,
       totalPosts: postNames.length,
       workedHours: Math.round((attendance.reduce((sum, row) => sum + row.workedMinutes, 0) / 60) * 10) / 10,

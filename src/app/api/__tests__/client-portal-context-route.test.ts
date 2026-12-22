@@ -111,7 +111,7 @@ describe("/api/client-portal/context", () => {
         rounds: 1,
         roundCompliance: 75,
         completedShifts: 1,
-        openShifts: 0,
+        openShifts: 1,
         coveredPosts: 1,
         totalPosts: 2,
         workedHours: 8,
