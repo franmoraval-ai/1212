@@ -185,6 +185,8 @@ export default function PersonnelPage() {
   const [filterLevel, setFilterLevel] = useState<string>("TODOS")
   const [filterStatus, setFilterStatus] = useState<"TODOS" | "ACTIVO" | "INACTIVO">("TODOS")
   const [visiblePersonnelLimit, setVisiblePersonnelLimit] = useState(PERSONNEL_RENDER_PAGE_SIZE)
+  const [expandedPersonnelGroups, setExpandedPersonnelGroups] = useState<Set<number>>(new Set([1]))
+  const [allPersonnelGroupsExpanded, setAllPersonnelGroupsExpanded] = useState(false)
   const [selectedOperation, setSelectedOperation] = useState("")
   const [selectedPost, setSelectedPost] = useState("")
   const [showPendingRegistrations, setShowPendingRegistrations] = useState(false)
@@ -409,9 +411,38 @@ export default function PersonnelPage() {
     })
     .slice(0, visiblePersonnelLimit)
   const canLoadMorePersonnel = visiblePersonnelLimit < filteredPersonnel.length
+  const personnelGroups = useMemo(() => PERSONNEL_GROUP_ORDER
+    .map((roleLevel) => ({
+      roleLevel,
+      label: PERSONNEL_GROUP_LABELS[roleLevel],
+      people: renderedPersonnel.filter((person) => getRoleLevel(person as unknown as Record<string, unknown>) === roleLevel),
+    }))
+    .filter((group) => group.people.length > 0), [renderedPersonnel])
+
+  const togglePersonnelGroup = (roleLevel: number) => {
+    setAllPersonnelGroupsExpanded(false)
+    setExpandedPersonnelGroups((current) => {
+      const next = new Set(current)
+      if (next.has(roleLevel)) next.delete(roleLevel)
+      else next.add(roleLevel)
+      return next
+    })
+  }
+
+  const setPersonnelGroupsExpanded = (expanded: boolean) => {
+    setAllPersonnelGroupsExpanded(expanded)
+    setExpandedPersonnelGroups(new Set(expanded ? PERSONNEL_GROUP_ORDER : []))
+  }
 
   useEffect(() => {
     setVisiblePersonnelLimit(PERSONNEL_RENDER_PAGE_SIZE)
+    if (filterLevel !== "TODOS") {
+      setExpandedPersonnelGroups(new Set([Number(filterLevel)]))
+      setAllPersonnelGroupsExpanded(false)
+    } else if (searchTerm.trim()) {
+      setExpandedPersonnelGroups(new Set(PERSONNEL_GROUP_ORDER))
+      setAllPersonnelGroupsExpanded(true)
+    }
   }, [searchTerm, filterLevel, filterStatus])
 
   const filteredPreregisteredPersonnel = useMemo(() => {
@@ -1909,20 +1940,32 @@ export default function PersonnelPage() {
                   {filteredPersonnel.length} visibles de {personnel?.length ?? 0} perfiles
                 </p>
               </div>
-              {(searchTerm || filterLevel !== "TODOS" || filterStatus !== "TODOS") ? (
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   type="button"
                   variant="outline"
                   className="h-8 border-white/15 text-[9px] font-black uppercase text-white/60"
-                  onClick={() => {
-                    setSearchTerm("")
-                    setFilterLevel("TODOS")
-                    setFilterStatus("TODOS")
-                  }}
+                  onClick={() => setPersonnelGroupsExpanded(!allPersonnelGroupsExpanded)}
                 >
-                  Limpiar filtros
+                  {allPersonnelGroupsExpanded ? "Recoger todo" : "Expandir todo"}
                 </Button>
-              ) : null}
+                {(searchTerm || filterLevel !== "TODOS" || filterStatus !== "TODOS") ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-8 border-white/15 text-[9px] font-black uppercase text-white/60"
+                    onClick={() => {
+                      setSearchTerm("")
+                      setFilterLevel("TODOS")
+                      setFilterStatus("TODOS")
+                      setExpandedPersonnelGroups(new Set([1]))
+                      setAllPersonnelGroupsExpanded(false)
+                    }}
+                  >
+                    Limpiar filtros
+                  </Button>
+                ) : null}
+              </div>
             </div>
             {attendanceMessage ? <p className="text-[10px] uppercase font-black text-amber-300">{attendanceMessage}</p> : null}
           </CardHeader>
@@ -1934,28 +1977,26 @@ export default function PersonnelPage() {
                 <div className="rounded border border-dashed border-white/15 p-8 text-center text-[10px] font-black uppercase text-white/40">
                   Ningún usuario coincide con los filtros.
                 </div>
-              ) : renderedPersonnel.map((person, index) => {
+              ) : personnelGroups.map((group) => (
+                <section key={group.roleLevel} className="overflow-hidden rounded border border-white/10 bg-black/15">
+                  <button
+                    type="button"
+                    onClick={() => togglePersonnelGroup(group.roleLevel)}
+                    className="flex w-full items-center gap-3 border-b border-white/10 px-4 py-3 text-left"
+                  >
+                    <p className="shrink-0 text-[10px] font-black uppercase tracking-[0.18em] text-primary">{group.label}</p>
+                    <div className="h-px flex-1 bg-white/10" />
+                    <span className="text-[10px] font-black text-white/45">{group.people.length}</span>
+                    {expandedPersonnelGroups.has(group.roleLevel) ? <ChevronUp className="h-4 w-4 text-white/55" /> : <ChevronDown className="h-4 w-4 text-white/55" />}
+                  </button>
+                  {expandedPersonnelGroups.has(group.roleLevel) ? (
+                    <div className="space-y-3 p-3">
+                    {group.people.map((person) => {
                 const attendance = attendanceByOfficer.get(String(person.id ?? ""))
                 const roleLevel = getRoleLevel(person as unknown as Record<string, unknown>)
                 const active = ["activo", "active", ""].includes(String(person.status ?? "Activo").toLowerCase())
-                const previousRole = index > 0
-                  ? getRoleLevel(renderedPersonnel[index - 1] as unknown as Record<string, unknown>)
-                  : null
-                const isGroupStart = roleLevel !== previousRole
                 return (
-                  <Fragment key={String(person.id)}>
-                    {isGroupStart ? (
-                      <div className={`${index > 0 ? "mt-5" : ""} flex items-center gap-3`}>
-                        <p className="shrink-0 text-[10px] font-black uppercase tracking-[0.18em] text-primary">
-                          {PERSONNEL_GROUP_LABELS[roleLevel] ?? `L${roleLevel}`}
-                        </p>
-                        <div className="h-px flex-1 bg-white/10" />
-                        <span className="text-[10px] font-black text-white/40">
-                          {renderedPersonnel.filter((candidate) => getRoleLevel(candidate as unknown as Record<string, unknown>) === roleLevel).length}
-                        </span>
-                      </div>
-                    ) : null}
-                  <div className="rounded border border-white/10 bg-black/25 p-4">
+                  <div key={String(person.id)} className="rounded border border-white/10 bg-black/25 p-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
                         <Avatar className="h-10 w-10 border border-white/10 bg-black">
@@ -2005,9 +2046,12 @@ export default function PersonnelPage() {
                       </Button>
                     </div>
                   </div>
-                  </Fragment>
                 )
-              })}
+                    })}
+                    </div>
+                  ) : null}
+                </section>
+              ))}
             </div>
             <div className="hidden overflow-x-auto xl:block">
               {loading ? (
@@ -2029,25 +2073,23 @@ export default function PersonnelPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {renderedPersonnel.length > 0 ? (
-                      renderedPersonnel.map((p, index) => (
-                        <Fragment key={p.id}>
-                          {(index === 0 || getRoleLevel(renderedPersonnel[index - 1] as unknown as Record<string, unknown>) !== getRoleLevel(p as unknown as Record<string, unknown>)) ? (
+                    {personnelGroups.length > 0 ? (
+                      personnelGroups.map((group) => (
+                        <Fragment key={group.roleLevel}>
                             <TableRow className="border-white/10 bg-primary/[0.06]">
                               <TableCell colSpan={8} className="py-2 px-4 md:px-6">
-                                <div className="flex items-center gap-3">
+                                <button type="button" onClick={() => togglePersonnelGroup(group.roleLevel)} className="flex w-full items-center gap-3 text-left">
                                   <span className="text-[10px] font-black uppercase tracking-[0.18em] text-primary">
-                                    {PERSONNEL_GROUP_LABELS[getRoleLevel(p as unknown as Record<string, unknown>)] ?? "Personal"}
+                                    {group.label}
                                   </span>
                                   <div className="h-px flex-1 bg-primary/15" />
-                                  <span className="text-[10px] font-black text-white/40">
-                                    {renderedPersonnel.filter((candidate) => getRoleLevel(candidate as unknown as Record<string, unknown>) === getRoleLevel(p as unknown as Record<string, unknown>)).length}
-                                  </span>
-                                </div>
+                                  <span className="text-[10px] font-black text-white/40">{group.people.length}</span>
+                                  {expandedPersonnelGroups.has(group.roleLevel) ? <ChevronUp className="h-4 w-4 text-white/55" /> : <ChevronDown className="h-4 w-4 text-white/55" />}
+                                </button>
                               </TableCell>
                             </TableRow>
-                          ) : null}
-                        <TableRow className="border-white/5 hover:bg-white/[0.02] group h-20">
+                          {expandedPersonnelGroups.has(group.roleLevel) ? group.people.map((p) => (
+                        <TableRow key={p.id} className="border-white/5 hover:bg-white/[0.02] group h-20">
                           {(() => {
                             const attendance = attendanceByOfficer.get(String(p.id ?? ""))
                             return (
@@ -2227,6 +2269,7 @@ export default function PersonnelPage() {
                             )
                           })()}
                         </TableRow>
+                          )) : null}
                         </Fragment>
                       ))
                     ) : (
