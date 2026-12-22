@@ -829,7 +829,6 @@ export default function OperationsPage() {
                                   {group.items.map((item) => {
                                     const isActive = item.isActive !== false
                                     const stationProfile = stationProfilesMap.get(String(item.id ?? ""))
-                                    const profileEnabled = Boolean(stationProfile?.isEnabled)
                                     const deviceReady = Boolean(stationProfile?.deviceRegistered)
                                     const officerReady = Number(stationProfile?.activeOfficerCount ?? 0) > 0
                                     const roundReady = Number(stationProfile?.activeRoundCount ?? 0) > 0
@@ -859,19 +858,15 @@ export default function OperationsPage() {
                                                 </span>
                                               )
                                             })()}
-                                            {profileEnabled ? (
-                                              <>
-                                                <span className={`inline-flex items-center rounded-full px-2 py-1 text-[10px] font-black uppercase ${deviceReady ? "bg-emerald-400/15 text-emerald-200" : "bg-amber-400/15 text-amber-200"}`}>
-                                                  <Smartphone className="w-3 h-3 mr-1" /> {deviceReady ? "Celular" : "Sin celular"}
-                                                </span>
-                                                <span className={`inline-flex items-center rounded-full px-2 py-1 text-[10px] font-black uppercase ${officerReady ? "bg-cyan-400/15 text-cyan-200" : "bg-white/10 text-white/55"}`}>
-                                                  <Users className="w-3 h-3 mr-1" /> {stationProfile?.activeOfficerCount ?? 0} oficiales
-                                                </span>
-                                                <span className={`inline-flex items-center rounded-full px-2 py-1 text-[10px] font-black uppercase ${roundReady ? "bg-primary/15 text-primary" : "bg-white/10 text-white/55"}`}>
-                                                  {stationProfile?.activeRoundCount ?? 0}/{stationProfile?.totalRoundCount ?? 0} rondas activas
-                                                </span>
-                                              </>
-                                            ) : null}
+                                            <span className={`inline-flex items-center rounded-full px-2 py-1 text-[10px] font-black uppercase ${deviceReady ? "bg-emerald-400/15 text-emerald-200" : "bg-amber-400/15 text-amber-200"}`}>
+                                              <Smartphone className="w-3 h-3 mr-1" /> {deviceReady ? "Celular" : "Sin celular"}
+                                            </span>
+                                            <span className={`inline-flex items-center rounded-full px-2 py-1 text-[10px] font-black uppercase ${officerReady ? "bg-cyan-400/15 text-cyan-200" : "bg-white/10 text-white/55"}`}>
+                                              <Users className="w-3 h-3 mr-1" /> {stationProfile?.activeOfficerCount ?? 0} oficiales
+                                            </span>
+                                            <span className={`inline-flex items-center rounded-full px-2 py-1 text-[10px] font-black uppercase ${roundReady ? "bg-primary/15 text-primary" : "bg-white/10 text-white/55"}`}>
+                                              {stationProfile?.activeRoundCount ?? 0}/{stationProfile?.totalRoundCount ?? 0} rondas activas
+                                            </span>
                                           </div>
                                         </td>
                                         <td className="px-3 py-2 text-right">
@@ -1138,7 +1133,7 @@ export default function OperationsPage() {
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <p className="text-[10px] font-black uppercase text-white/70">Rondas vinculadas</p>
-                  <p className="mt-1 text-[10px] uppercase text-white/45">{selectedProfileRounds.length} definiciones; active la frecuencia antes de operar.</p>
+                  <p className="mt-1 text-[10px] uppercase text-white/45">{selectedProfileRounds.length} definiciones; configure la frecuencia antes de operar.</p>
                 </div>
                 <Button asChild variant="outline" size="sm" className="border-primary/30 text-primary text-[10px] font-black uppercase">
                   <a href="/rounds">Gestionar rondas</a>
