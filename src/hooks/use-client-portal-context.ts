@@ -49,6 +49,12 @@ export type ClientPortalContext = {
     checkOutAt: string | null
     workedMinutes: number
   }>
+  postCoverage: Array<{
+    postName: string
+    officerName: string
+    checkInAt: string | null
+    status: "EN_TURNO" | "SIN_OFICIAL"
+  }>
 }
 
 export function useClientPortalContext(query: string) {

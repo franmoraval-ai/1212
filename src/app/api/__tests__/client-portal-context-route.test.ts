@@ -38,6 +38,7 @@ function createQuery(data: unknown[]) {
       return builder
     },
     order() { return builder },
+    is() { return builder },
     limit() { return Promise.resolve({ data, error: null }) },
   }
   return { builder, state }
@@ -58,15 +59,22 @@ describe("/api/client-portal/context", () => {
     const attendance = createQuery([
       { id: "a-1", station_post_name: "Puesto Norte", check_in_at: "2026-09-30T08:00:00Z", check_out_at: "2026-09-30T16:00:00Z" },
     ])
+    const openShifts = createQuery([
+      { id: "a-open", station_post_name: "Puesto Sur", officer_name: "Luis", check_in_at: "2026-09-30T20:00:00Z", check_out_at: null },
+    ])
     const operationCatalog = createQuery([
       { client_name: "Puesto Norte", operation_name: "OPERACION ACME" },
       { client_name: "Puesto Sur", operation_name: "OPERACION ACME" },
     ])
-    const queries = { supervisions, round_reports: rounds, attendance_logs: attendance, operation_catalog: operationCatalog }
+    const queries = { supervisions, round_reports: rounds, operation_catalog: operationCatalog }
     const admin = {
-      from(table: keyof typeof queries) {
-        return queries[table].builder
+      from(table: string) {
+        if (table === "attendance_logs") {
+          return admin.attendanceCall++ === 0 ? attendance.builder : openShifts.builder
+        }
+        return queries[table as keyof typeof queries].builder
       },
+      attendanceCall: 0,
     }
 
     getAuthenticatedActorMock.mockResolvedValue({
@@ -108,6 +116,10 @@ describe("/api/client-portal/context", () => {
         totalPosts: 2,
         workedHours: 8,
       },
+      postCoverage: [
+        { postName: "Puesto Norte", status: "SIN_OFICIAL" },
+        { postName: "Puesto Sur", officerName: "Luis", status: "EN_TURNO" },
+      ],
     })
   })
 
@@ -115,11 +127,13 @@ describe("/api/client-portal/context", () => {
     const supervisions = createQuery([])
     const rounds = createQuery([])
     const attendance = createQuery([])
+    const openShifts = createQuery([])
     const operationCatalog = createQuery([{ client_name: "Puesto Norte", operation_name: "OPERACION ACME" }])
-    const queries = { supervisions, round_reports: rounds, attendance_logs: attendance, operation_catalog: operationCatalog }
+    const queries = { supervisions, round_reports: rounds, operation_catalog: operationCatalog }
+    let attendanceCall = 0
 
     getAuthenticatedActorMock.mockResolvedValue({
-      admin: { from: (table: keyof typeof queries) => queries[table].builder },
+      admin: { from: (table: string) => table === "attendance_logs" ? (attendanceCall++ === 0 ? attendance.builder : openShifts.builder) : queries[table as keyof typeof queries].builder },
       actor: { userId: "client-1", customPermissions: ["restricted_access", "client_portal_access"] },
       error: null,
       status: 200,
@@ -148,14 +162,16 @@ describe("/api/client-portal/context", () => {
     const supervisions = createQuery([])
     const rounds = createQuery([])
     const attendance = createQuery([])
+    const openShifts = createQuery([])
     const operationCatalog = createQuery([
       { client_name: "Puesto Norte", operation_name: "OPERACION ACME" },
       { client_name: "Puesto Norte", operation_name: "OTRA OPERACION", is_active: false },
     ])
-    const queries = { supervisions, round_reports: rounds, attendance_logs: attendance, operation_catalog: operationCatalog }
+    const queries = { supervisions, round_reports: rounds, operation_catalog: operationCatalog }
+    let attendanceCall = 0
 
     getAuthenticatedActorMock.mockResolvedValue({
-      admin: { from: (table: keyof typeof queries) => queries[table].builder },
+      admin: { from: (table: string) => table === "attendance_logs" ? (attendanceCall++ === 0 ? attendance.builder : openShifts.builder) : queries[table as keyof typeof queries].builder },
       actor: { userId: "client-1", customPermissions: ["restricted_access", "client_portal_access"] },
       error: null,
       status: 200,

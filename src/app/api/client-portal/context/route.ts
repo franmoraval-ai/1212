@@ -36,6 +36,11 @@ type AttendanceRow = {
   worked_minutes?: number | null
 }
 
+type CatalogPostRow = {
+  id: string
+  client_name?: string | null
+}
+
 const COSTA_RICA_OFFSET = "-06:00"
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -150,7 +155,7 @@ export async function GET(request: Request) {
     )
   }
 
-  const [supervisionsResult, roundsResult, attendanceResult] = await Promise.all([
+  const [supervisionsResult, roundsResult, attendanceResult, openShiftsResult] = await Promise.all([
     admin
       .from("supervisions")
       .select("id,created_at,event_occurred_at,operation_name,review_post,officer_name,status,type,observations,operation_catalog_id")
@@ -175,9 +180,16 @@ export async function GET(request: Request) {
       .lt("check_in_at", range.toExclusiveIso)
       .order("check_in_at", { ascending: false })
       .limit(500),
+    admin
+      .from("attendance_logs")
+      .select("id,station_post_name,station_label,officer_name,check_in_at,check_out_at")
+      .in("station_post_name", postNames)
+      .is("check_out_at", null)
+      .order("check_in_at", { ascending: false })
+      .limit(500),
   ])
 
-  const queryError = supervisionsResult.error ?? roundsResult.error ?? attendanceResult.error
+  const queryError = supervisionsResult.error ?? roundsResult.error ?? attendanceResult.error ?? openShiftsResult.error
   if (queryError) {
     return NextResponse.json({ error: "No se pudo cargar la información de la operación cliente." }, { status: 500 })
   }
@@ -210,6 +222,21 @@ export async function GET(request: Request) {
     checkOutAt: row.check_out_at ?? null,
     workedMinutes: computeWorkedMinutes(row),
   }))
+  const openShiftByPost = new Map<string, AttendanceRow & { station_label?: string | null }>()
+  for (const row of (openShiftsResult.data ?? []) as Array<AttendanceRow & { station_label?: string | null }>) {
+    const postName = String(row.station_post_name ?? row.station_label ?? "").trim()
+    if (!postName || openShiftByPost.has(postName)) continue
+    openShiftByPost.set(postName, row)
+  }
+  const postCoverage = postNames.map((postName) => {
+    const openShift = openShiftByPost.get(postName)
+    return {
+      postName,
+      officerName: String(openShift?.officer_name ?? ""),
+      checkInAt: openShift?.check_in_at ?? null,
+      status: openShift ? "EN_TURNO" : "SIN_OFICIAL",
+    }
+  })
 
   const checkpointsTotal = rounds.reduce((sum, row) => sum + row.checkpointsTotal, 0)
   const checkpointsCompleted = rounds.reduce((sum, row) => sum + row.checkpointsCompleted, 0)
@@ -226,12 +253,13 @@ export async function GET(request: Request) {
       roundCompliance: checkpointsTotal > 0 ? Math.round((checkpointsCompleted / checkpointsTotal) * 100) : 0,
       completedShifts: attendance.filter((row) => Boolean(row.checkOutAt)).length,
       openShifts: attendance.filter((row) => !row.checkOutAt).length,
-      coveredPosts: coveredPosts.size,
+      coveredPosts: postCoverage.filter((row) => row.status === "EN_TURNO").length,
       totalPosts: postNames.length,
       workedHours: Math.round((attendance.reduce((sum, row) => sum + row.workedMinutes, 0) / 60) * 10) / 10,
     },
     supervisions,
     rounds,
     attendance,
+    postCoverage,
   })
 }

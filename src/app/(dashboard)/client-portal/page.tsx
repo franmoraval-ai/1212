@@ -161,6 +161,38 @@ export default function ClientPortalPage() {
             ))}
           </section>
 
+          <section className="space-y-3">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-[0.2em] text-emerald-300">Cobertura ahora</p>
+                <h2 className="text-lg font-black uppercase text-white">Oficial en turno por puesto</h2>
+              </div>
+              <p className="text-xs text-white/45">
+                {data.summary.coveredPosts} de {data.summary.totalPosts} puestos con oficial vigente
+              </p>
+            </div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {data.postCoverage.map((post) => (
+                <Card key={post.postName} className={`rounded-md ${post.status === "EN_TURNO" ? "border-emerald-400/20 bg-emerald-400/[0.06]" : "border-white/10 bg-white/[0.02]"}`}>
+                  <CardContent className="flex items-start justify-between gap-3 p-4">
+                    <div className="min-w-0">
+                      <p className="truncate text-[11px] font-black uppercase text-white">{post.postName}</p>
+                      <p className={`mt-2 text-sm font-bold ${post.officerName ? "text-white" : "text-white/45"}`}>
+                        {post.officerName || "Sin oficial en turno"}
+                      </p>
+                      <p className="mt-1 text-[10px] uppercase text-white/40">
+                        {post.checkInAt ? `Ingreso ${formatDateTime(post.checkInAt)}` : "Sin turno abierto"}
+                      </p>
+                    </div>
+                    <Badge variant="outline" className={post.status === "EN_TURNO" ? "border-emerald-300/30 text-emerald-200" : "border-white/15 text-white/45"}>
+                      {post.status === "EN_TURNO" ? "En turno" : "Pendiente"}
+                    </Badge>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          </section>
+
           <Tabs defaultValue="rounds" className="space-y-4">
             <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-none border-b border-white/10 bg-transparent p-0">
               <TabsTrigger value="rounds" className="rounded-none border-b-2 border-transparent px-4 py-3 text-xs data-[state=active]:border-emerald-300 data-[state=active]:bg-transparent data-[state=active]:text-white">Rondas</TabsTrigger>
