@@ -44,6 +44,7 @@ import { buildEvidenceBundle, evaluateGeoRisk } from "@/lib/field-intel"
 import { useSearchParams } from "next/navigation"
 import { fetchInternalApi } from "@/lib/internal-api"
 import { getOfflineOwnerContext } from "@/lib/offline-owner"
+import { prepare } from "../../../../public/field-key-v1.js"
 import { readDraft, writeEntry, sameOwner } from "@/lib/supervision-store"
 import { PageHeader } from "@/components/layout/page-header"
 import { downloadDataUrlAsFile, estimateDataUrlSizeKb, openDataUrlInNewTab, optimizeImageFileToDataUrl } from "@/lib/image-utils"
@@ -181,6 +182,7 @@ function SupervisionForm() {
   const [draftStatus, setDraftStatus] = useState("Recuperando borrador…")
   const [processing, setProcessing] = useState(0)
   const writes = useRef(Promise.resolve())
+  const [availability, setAvailability] = useState("")
   const [gpsTime, setGpsTime] = useState("")
   const roleLevel = Number(user?.roleLevel ?? 1)
   const canEditSupervisionRecords = roleLevel >= 4
@@ -1825,6 +1827,39 @@ function SupervisionForm() {
         </DialogContent>
       </Dialog>
 
+      <details className="rounded-lg border border-white/15 p-3 text-sm">
+        <summary className="cursor-pointer font-bold text-amber-300">Abrir sin señal · Configurar este dispositivo</summary>
+        <p className="mt-3">Prepará el catálogo con internet antes de salir. Durante 24 horas podés abrir la app sin conexión con una frase local distinta de tu contraseña. Usá un teléfono personal con bloqueo.</p>
+        <form className="mt-3 flex flex-wrap gap-2" onSubmit={async event => {
+          event.preventDefault()
+          const form = event.currentTarget
+          const fields = new FormData(form)
+          const secret = String(fields.get("phrase"))
+          if (secret !== fields.get("repeat")) return setAvailability("Las frases no coinciden.")
+          setAvailability("Preparando el acceso…")
+          try {
+            const cache = await caches.open("ho-seguridad-static-v12")
+            for (const asset of ["/field-v1.html", "/field-v1.js", "/field-key-v1.js"]) {
+              if (!(await cache.match(asset)) || !navigator.serviceWorker.controller) throw Error("Actualizá la página con internet y volvé a intentar.")
+            }
+            const response = await fetchInternalApi(supabase, "/api/supervision/context?includeReports=0&includeOperationCatalog=1&includeWeaponsCatalog=0&includeOfficerDirectory=1",
+              { cache: "no-store", supervisionOwner: owner })
+            if (!response.ok || roleLevel < 2 || user?.uid !== owner.userId) throw Error("Verificá tu sesión y conexión.")
+            const { operationCatalog, officerDirectory } = await response.json()
+            if (!operationCatalog?.length || !Array.isArray(officerDirectory)) throw Error("Catálogo no disponible.")
+            const until = await prepare(owner, secret, { operationCatalog, officerDirectory })
+            form.reset()
+            setAvailability("Listo para abrir sin señal hasta " + new Date(until).toLocaleString())
+          } catch (error) {
+            setAvailability(error instanceof Error ? error.message : "No se pudo preparar el acceso.")
+          }
+        }}>
+          <Input type="password" name="phrase" autoComplete="new-password" minLength={12} required placeholder="Frase local de 12 caracteres o más" />
+          <Input type="password" name="repeat" autoComplete="new-password" required placeholder="Repetí la frase local" />
+          <Button type="submit">Preparar acceso sin señal</Button>
+        </form>
+        <p role="status" className="mt-2">{availability}</p>
+      </details>
       {activeTab === "new" && <p role="status" className="text-xs text-amber-300">{processing ? "Procesando fotografías…" : draftStatus}</p>}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <PageHeader

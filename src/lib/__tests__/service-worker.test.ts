@@ -34,19 +34,19 @@ function waitableEvent() {
 
 describe("service worker cache isolation", () => {
   it("purges legacy authenticated caches on activation", async () => {
-    const worker = loadWorker({ cacheKeys: ["ho-seguridad-v10-standalone", "ho-seguridad-static-v11", "other-cache"] })
+    const worker = loadWorker({ cacheKeys: ["ho-seguridad-v10-standalone", "ho-seguridad-static-v12", "other-cache"] })
     const { event, waits } = waitableEvent()
 
     worker.listeners.get("activate")?.(event)
     await Promise.all(waits)
 
     expect(worker.caches.delete).toHaveBeenCalledWith("ho-seguridad-v10-standalone")
-    expect(worker.caches.delete).not.toHaveBeenCalledWith("ho-seguridad-static-v11")
+    expect(worker.caches.delete).not.toHaveBeenCalledWith("ho-seguridad-static-v12")
     expect(worker.caches.delete).not.toHaveBeenCalledWith("other-cache")
   })
 
   it("purges authenticated caches when CLEAR_AUTH_CACHE is received", async () => {
-    const worker = loadWorker({ cacheKeys: ["ho-seguridad-v10-standalone", "ho-seguridad-static-v11"] })
+    const worker = loadWorker({ cacheKeys: ["ho-seguridad-v10-standalone", "ho-seguridad-static-v12"] })
     const { event, waits } = waitableEvent()
 
     worker.listeners.get("message")?.({ ...event, data: { type: "CLEAR_AUTH_CACHE" } })
@@ -68,6 +68,19 @@ describe("service worker cache isolation", () => {
     const response = await responsePromise
     expect(response.status).toBe(503)
     expect(await response.text()).toContain("Sin conexión")
+    expect(worker.cache.put).not.toHaveBeenCalled()
+  })
+
+  it.each(["/", "/supervision"])("uses only the public field shell for offline launch at %s", async path => {
+    const shell = new Response("field")
+    const worker = loadWorker({ cachedResponse: shell, fetchImpl: vi.fn().mockRejectedValue(new Error("offline")) })
+    let result: Promise<Response> | undefined
+    worker.listeners.get("fetch")?.({
+      request: { method: "GET", url: "https://app.test" + path, mode: "navigate" },
+      respondWith: (promise: Promise<Response>) => { result = promise },
+    })
+    expect(await result).toBe(shell)
+    expect(worker.cache.match).toHaveBeenCalledWith("/field-v1.html")
     expect(worker.cache.put).not.toHaveBeenCalled()
   })
 

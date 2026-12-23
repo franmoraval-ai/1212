@@ -17,7 +17,7 @@ export function RegisterServiceWorker() {
     }
 
     const register = () => {
-      void navigator.serviceWorker.register("/sw.js?v=20261102-auth-cache", {
+      void navigator.serviceWorker.register("/sw.js?v=field-v1", {
         updateViaCache: "none",
       });
     };

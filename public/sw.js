@@ -1,6 +1,6 @@
-const STATIC_CACHE_NAME = "ho-seguridad-static-v11";
+const STATIC_CACHE_NAME = "ho-seguridad-static-v12";
 const APP_CACHE_PREFIX = "ho-seguridad-";
-const PUBLIC_STATIC_ASSETS = ["/manifest.webmanifest", "/brand-logo.png", "/icons/icon-192.png", "/icons/icon-512.png"];
+const PUBLIC_STATIC_ASSETS = ["/field-v1.html", "/field-v1.js", "/field-key-v1.js", "/manifest.webmanifest", "/brand-logo.png", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 function clearAuthenticatedCaches() {
   return caches.keys().then((keys) => Promise.all(
@@ -93,7 +93,14 @@ self.addEventListener("fetch", (event) => {
 
   // Never cache or replay document responses: they can be personalized by session.
   if (event.request.mode === "navigate") {
-    event.respondWith(fetch(event.request).catch(() => offlineNavigationResponse()));
+    event.respondWith(fetch(event.request).catch(async () => {
+      if (["/", "/supervision", "/supervision/", "/field-v1.html"].includes(url.pathname)) {
+        const cache = await caches.open(STATIC_CACHE_NAME);
+        const shell = await cache.match("/field-v1.html");
+        if (shell) return shell;
+      }
+      return offlineNavigationResponse();
+    }));
     return;
   }
 

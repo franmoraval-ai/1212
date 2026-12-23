@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>Revisión sin señal · Los Halcones</title>
+<style>
+*{box-sizing:border-box}body{color-scheme:dark;background:#0a0a0a;color:#fafafa;font:16px/1.45 system-ui;margin:0;border-top:5px solid #b91c1c}
+main{max-width:580px;margin:auto;padding:22px}h1{margin:5px 0 18px;font-size:26px}small,output{color:#facc15;font-weight:600}
+label,fieldset,output{display:block;margin:16px 0}fieldset{border:1px solid #373737;border-radius:10px}
+input,select,button,textarea,a{font:inherit;display:block;width:100%;padding:12px;margin:6px 0;border-radius:7px;border:1px solid #444;background:#191919;color:white}
+button,a{text-align:center;font-weight:600;cursor:pointer;text-decoration:none}button[type=submit]{background:#facc15;color:#151515}button:disabled{opacity:.6}
+img{max-width:100px} [hidden]{display:none!important}
+</style></head><body><main>
+<small>LOS HALCONES · SIN CONEXIÓN</small><h1>Revisión en sitio</h1>
+<form id="gate" autocomplete="off"><label>Frase local del supervisor<input id="secret" type="password" required autocomplete="off"></label>
+<button type="submit">Desbloquear</button><p>Si aún no activaste este acceso, abrí Revisión en Sitio con internet y seleccioná «Abrir sin señal».</p></form>
+<form id="review" hidden autocomplete="off">
+<label>Operación y puesto<select id="post" required></select></label>
+<label>Tipo<select id="kind"><option>Oficial de Seguridad</option><option>Propiedad</option></select></label>
+<section id="person"><label>Oficial<select id="officer" required></select></label>
+<label>Modelo de arma<input id="model"></label><label>Matrícula o serie<input id="serial"></label>
+<fieldset id="checks"><legend>Estándares</legend></fieldset></section>
+<section id="property" hidden><label>Luz<input id="luz"></label><label>Perímetro<input id="perimetro"></label><label>Zacate<input id="sacate"></label><label>Daños<input id="damage"></label></section>
+<label>Lugar<input id="place"></label>
+<button id="gps" type="button">Capturar GPS</button>
+<label>Fotos (hasta 8)<input id="photos" type="file" accept="image/*" multiple></label><div id="preview"></div>
+<label>Observaciones<textarea id="notes" rows="3"></textarea></label>
+<button type="submit" id="save">Guardar en este teléfono</button>
+<button type="button" id="lock">Bloquear y salir</button>
+</form>
+<output id="message" role="status"></output>
+<a href="/supervision" id="online">Volver con internet para sincronizar</a>
+<script type="module" src="/field-v1.js"></script></main></body></html>
