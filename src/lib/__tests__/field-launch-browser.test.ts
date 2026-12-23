@@ -46,9 +46,10 @@ it.skipIf(!existsSync(chrome))("opens a protected offline supervision after fail
         }
         try {
           const owner = !location.search ? setOfflineOwner("A") : JSON.parse(localStorage.getItem("ho_offline_owner_context_v1"))
-          const secret = "local-browser-test"
+          const secret = "Test9!xy"
           if (!location.search) {
           await prepare(owner,secret,{operationCatalog:[{id:"one",operationName:"Op",clientName:"Post"}],officerDirectory:[]})
+          check(!localStorage.getItem("ho_field_v1").includes(secret),"plaintext password")
           check(!await unlock("wrong").catch(()=>null),"wrong secret")
           await navigator.serviceWorker.register("/sw.js")
           await navigator.serviceWorker.ready

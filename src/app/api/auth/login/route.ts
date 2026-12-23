@@ -9,9 +9,10 @@ function getDomain(email: string) {
 
 export async function POST(request: Request) {
   try {
-    const { email: rawEmail, password } = (await request.json()) as {
+    const { email: rawEmail, password, verifyOnly } = (await request.json()) as {
       email?: string
       password?: string
+      verifyOnly?: boolean
     }
 
     const email = String(rawEmail ?? "").trim().toLowerCase()
@@ -91,6 +92,21 @@ export async function POST(request: Request) {
       })
 
       return NextResponse.json({ error: message }, { status: authResponse.status })
+    }
+
+    if (verifyOnly === true) {
+      // End only the temporary verification session. Never replace the caller's session.
+      if (!payload?.access_token || !payload?.user?.id) {
+        return NextResponse.json({ error: "No se pudo verificar la cuenta." }, { status: 502 })
+      }
+      const logout = await fetch(`${supabaseUrl}/auth/v1/logout?scope=local`, {
+        method: "POST",
+        headers: { apikey: supabaseAnonKey, Authorization: `Bearer ${payload.access_token}` },
+        cache: "no-store",
+        signal: AbortSignal.timeout(AUTH_ROUTE_TIMEOUT_MS),
+      })
+      if (!logout.ok) return NextResponse.json({ error: "No se pudo completar la verificación." }, { status: 502 })
+      return NextResponse.json({ verifiedUserId: payload.user.id }, { headers: { "Cache-Control": "no-store" } })
     }
 
     return NextResponse.json(
