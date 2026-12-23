@@ -13,6 +13,8 @@ import { useQrScanner } from "@/hooks/use-qr-scanner"
 import { useSupervisionGroupedData } from "@/hooks/use-supervision-grouped-data"
 import { fetchInternalApi } from "@/lib/internal-api"
 import { FileSpreadsheet, FileDown, Search, ListChecks, Loader2, QrCode, Camera, ScanLine, Eye, ChevronLeft, ChevronRight, FilterX } from "lucide-react"
+import { PageHeader } from "@/components/layout/page-header"
+import { StatCard } from "@/components/layout/stat-card"
 import {
   formatSupervisionExportDateTime,
   formatSupervisionYesNo,
@@ -1134,12 +1136,11 @@ export default function SupervisionAgrupadaPage() {
 
   return (
     <div className="p-4 md:p-10 space-y-6 md:space-y-10 animate-in fade-in duration-500 relative min-h-screen max-w-7xl mx-auto">
-      <div className="space-y-1">
-        <h1 className="text-3xl md:text-4xl font-black tracking-tighter uppercase text-white italic">SUPERVISION AGRUPADA</h1>
-        <p className="text-muted-foreground text-xs md:text-sm font-medium tracking-tight opacity-70">
-          Acceso rapido por puesto, supervisor, fecha y usuario para descarga inmediata.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="Análisis operativo"
+        title="Resumen de revisiones"
+        description="Agrupe supervisiones y rondas por puesto, fecha, supervisor u oficial para exportación inmediata."
+      />
 
       <Card className="bg-[#0c0c0c]/60 border-white/5">
         <CardContent className="p-4 flex flex-col md:flex-row md:items-end gap-3">
@@ -1158,25 +1159,9 @@ export default function SupervisionAgrupadaPage() {
       </Card>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card className="bg-[#0c0c0c]/60 border-white/5">
-          <CardContent className="p-5">
-            <p className="text-[10px] uppercase font-black text-muted-foreground">Registros filtrados</p>
-            <p className="text-3xl font-black text-white mt-1">{viewMode === "SUPERVISIONES" ? totalItems : totalBoletas}</p>
-          </CardContent>
-        </Card>
-        <Card className="bg-[#0c0c0c]/60 border-white/5">
-          <CardContent className="p-5">
-            <p className="text-[10px] uppercase font-black text-muted-foreground">{viewMode === "SUPERVISIONES" ? "Grupos activos" : "Boletas completas"}</p>
-            <p className="text-3xl font-black text-white mt-1">{viewMode === "SUPERVISIONES" ? totalGrupos : boletasCompletas}</p>
-          </CardContent>
-        </Card>
-        <Card className="bg-[#0c0c0c]/60 border-white/5">
-          <CardContent className="p-5">
-            <p className="text-[10px] uppercase font-black text-muted-foreground">{viewMode === "SUPERVISIONES" ? "Boletas filtradas" : "Boletas parciales"}</p>
-            <p className="text-3xl font-black text-white mt-1">{viewMode === "SUPERVISIONES" ? totalBoletas : Math.max(totalBoletas - boletasCompletas, 0)}</p>
-            <p className="text-[10px] uppercase font-black text-white/60 mt-1">{viewMode === "SUPERVISIONES" ? `Completas: ${boletasCompletas}` : `Total: ${totalBoletas}`}</p>
-          </CardContent>
-        </Card>
+        <StatCard label="Registros filtrados" value={viewMode === "SUPERVISIONES" ? totalItems : totalBoletas} description="Datos disponibles con los filtros actuales." icon={ListChecks} />
+        <StatCard label={viewMode === "SUPERVISIONES" ? "Grupos activos" : "Boletas completas"} value={viewMode === "SUPERVISIONES" ? totalGrupos : boletasCompletas} description="Agrupaciones o cierres validados." icon={ListChecks} tone="success" />
+        <StatCard label={viewMode === "SUPERVISIONES" ? "Boletas filtradas" : "Boletas parciales"} value={viewMode === "SUPERVISIONES" ? totalBoletas : Math.max(totalBoletas - boletasCompletas, 0)} description={viewMode === "SUPERVISIONES" ? `Completas: ${boletasCompletas}` : `Total: ${totalBoletas}`} icon={ListChecks} tone="warning" />
       </div>
 
       <Card className="bg-[#0c0c0c] border-white/5">

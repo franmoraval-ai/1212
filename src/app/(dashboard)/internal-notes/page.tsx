@@ -15,6 +15,8 @@ import { useToast } from "@/hooks/use-toast"
 import { nowIso } from "@/lib/supabase-db"
 import { fetchInternalApi } from "@/lib/internal-api"
 import { BellRing, FileDown } from "lucide-react"
+import { PageHeader } from "@/components/layout/page-header"
+import { EmptyState } from "@/components/layout/empty-state"
 
 type NoteCategory = "suministros" | "equipo" | "infraestructura" | "otro"
 type NotePriority = "baja" | "media" | "alta" | "critica"
@@ -288,11 +290,16 @@ export default function InternalNotesPage() {
 
   return (
     <div className="p-4 sm:p-6 md:p-8 max-w-6xl mx-auto space-y-6">
+      <PageHeader
+        eyebrow="Bitácora operativa"
+        title="Novedades internas"
+        description={`Faltantes, suministros y observaciones de los puestos. ${openCount} pendientes · ${overdueCount} fuera de SLA (${INTERNAL_NOTES_SLA_HOURS} h).`}
+      />
       <Card className="bg-[#0c0c0c] border-white/5">
         <CardHeader>
-          <CardTitle className="text-sm font-black uppercase tracking-wider text-white">Novedades internas de puestos</CardTitle>
+          <CardTitle className="text-sm font-black uppercase tracking-wider text-white">Registrar novedad</CardTitle>
           <CardDescription className="text-white/60 text-xs">
-            Registro interno de faltantes, suministros y observaciones operativas. Pendientes sin resolver: {openCount} · Vencidas SLA ({INTERNAL_NOTES_SLA_HOURS}h): {overdueCount}
+            La asignación de responsables y el cambio de estado quedan registrados en el seguimiento.
             {isL1 ? " · Vista L1: solo tus novedades." : ""}
           </CardDescription>
           {stationModeEnabled ? (
@@ -421,7 +428,7 @@ export default function InternalNotesPage() {
         </CardHeader>
         <CardContent className="space-y-3">
           {sortedNotes.length === 0 ? (
-            <div className="text-xs text-white/60 border border-white/10 rounded p-3">No hay anotaciones registradas.</div>
+            <EmptyState icon={BellRing} title="Sin novedades registradas" description="Las nuevas observaciones del puesto aparecerán aquí para seguimiento." />
           ) : (
             sortedNotes.map((note) => {
               const createdAt = toDate(note.createdAt)

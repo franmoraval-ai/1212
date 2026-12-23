@@ -38,6 +38,9 @@ import { useToast } from "@/hooks/use-toast"
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog"
 import { fetchInternalApi } from "@/lib/internal-api"
 import type { Worksheet } from "exceljs"
+import { PageHeader } from "@/components/layout/page-header"
+import { StatCard } from "@/components/layout/stat-card"
+import { EmptyState } from "@/components/layout/empty-state"
 
 const TacticalMap = dynamic(
   () => import("@/components/ui/tactical-map").then((m) => m.TacticalMap),
@@ -532,16 +535,12 @@ export default function WeaponsPage() {
         onConfirm={async () => { if (deleteId) await handleDelete(deleteId) }}
         isLoading={isDeleting}
       />
-      <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
-        <div className="space-y-1">
-          <h1 className="text-3xl md:text-4xl font-black tracking-tighter uppercase text-white italic">
-            CONTROL DE ARMAMENTO
-          </h1>
-          <p className="text-muted-foreground text-[10px] font-bold uppercase tracking-[0.2em] opacity-60">
-            INVENTARIO Y RASTREO TÁCTICO DE EQUIPO
-          </p>
-        </div>
-        
+      <div className="space-y-4">
+        <PageHeader
+          eyebrow="Inventario institucional"
+          title="Control de armamento"
+          description="Registre, asigne y rastree equipo, municiones y revisiones desde una sola fuente."
+        />
         <div className="flex flex-wrap items-center gap-2">
           <Select value={filterStatus} onValueChange={setFilterStatus}>
             <SelectTrigger className="w-[140px] h-10 border-white/20 text-white bg-white/5">
@@ -630,6 +629,13 @@ export default function WeaponsPage() {
                       </SelectContent>
                     </Select>
                   </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  <StatCard label="Inventario" value={weapons?.length ?? 0} description="Equipos registrados en total." icon={Layers} />
+                  <StatCard label="Asignadas" value={(weapons ?? []).filter((weapon) => weapon.status === "Asignada").length} description="Equipos actualmente en servicio." icon={ShieldCheck} tone="success" />
+                  <StatCard label="Bodega" value={(weapons ?? []).filter((weapon) => weapon.status === "Bodega").length} description="Equipos disponibles para asignar." icon={Search} />
+                  <StatCard label="Mantenimiento" value={(weapons ?? []).filter((weapon) => weapon.status === "Mantenimiento").length} description="Equipos que requieren atención." icon={Zap} tone="warning" />
                 </div>
                 {formData.status === 'Asignada' && (
                   <>
@@ -823,8 +829,12 @@ export default function WeaponsPage() {
                 ))
               ) : (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-64 text-center text-muted-foreground/30 font-black uppercase tracking-widest text-[10px]">
-                    {weapons?.length ? "Ningún arma coincide con el filtro." : "SIN REGISTROS EN INVENTARIO"}
+                  <TableCell colSpan={7}>
+                    <EmptyState
+                      icon={Layers}
+                      title={weapons?.length ? "Sin equipos que coincidan" : "Inventario sin registros"}
+                      description={weapons?.length ? "Ajuste la búsqueda o el estado para localizar otro equipo." : "Use Ingresar arma o importe un archivo para iniciar el inventario."}
+                    />
                   </TableCell>
                 </TableRow>
               )}

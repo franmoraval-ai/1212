@@ -27,6 +27,7 @@ import { nowIso } from "@/lib/supabase-db"
 import dynamic from "next/dynamic"
 import { useToast } from "@/hooks/use-toast"
 import { useStationShift } from "@/components/layout/station-shift-provider"
+import { PageHeader } from "@/components/layout/page-header"
 
 const TacticalMap = dynamic(
   () => import("@/components/ui/tactical-map").then((m) => m.TacticalMap),
@@ -186,22 +187,16 @@ export default function ReportIncidentPage() {
 
   return (
     <div className="p-4 sm:p-6 md:p-10 max-w-4xl mx-auto space-y-10 animate-in fade-in duration-500">
-      <div className="flex items-center gap-4 border-b border-red-500/20 pb-6">
-        <div className="bg-red-600 p-3 rounded shadow-[0_0_20px_rgba(220,38,38,0.4)]">
-          <ShieldAlert className="w-8 h-8 text-white" />
-        </div>
-        <div className="space-y-1">
-          <h1 className="text-4xl font-black text-white uppercase italic tracking-tighter">REPORTAR INCIDENTE</h1>
-          <p className="text-[10px] font-black text-red-500/80 uppercase tracking-widest">PROTOCOLO DE EMERGENCIA - HO SEGURIDAD</p>
-          {stationModeEnabled ? (
-            <p className="text-[10px] uppercase font-black tracking-wide text-white/70">{stationLabel || "Puesto"} | Oficial activo: {actingOfficerName}</p>
-          ) : null}
-        </div>
-      </div>
+      <PageHeader
+        eyebrow={stationModeEnabled ? `${stationLabel || "Puesto"} · ${actingOfficerName}` : "Protocolo de emergencia"}
+        title="Reportar incidente"
+        description="Registre hechos, ubicación y evidencia con antifraude GPS y contexto de puesto."
+        actions={<div className="rounded-lg border border-red-400/20 bg-red-500/10 p-3 text-red-200"><ShieldAlert className="size-5" /></div>}
+      />
 
       <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-8">
         <div className="space-y-8">
-          <Card className="bg-[#111111] border-white/5 tactical-card">
+          <Card className="border-white/10 bg-[#0c0c0c]">
             <CardHeader className="pb-4">
               <CardTitle className="text-sm font-black text-[#F59E0B] uppercase italic tracking-widest">Detalles del Reporte</CardTitle>
             </CardHeader>

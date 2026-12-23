@@ -13,6 +13,9 @@ import { useToast } from "@/hooks/use-toast"
 import { type SupervisionFindingRow, useSupervisionFindings } from "@/hooks/use-supervision-findings"
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog"
 import { useUser } from "@/supabase"
+import { PageHeader } from "@/components/layout/page-header"
+import { StatCard } from "@/components/layout/stat-card"
+import { EmptyState } from "@/components/layout/empty-state"
 
 const ALL = "TODOS"
 
@@ -156,10 +159,11 @@ export default function SupervisionFindingsPage() {
 
   return (
     <div className="p-4 md:p-8 max-w-7xl mx-auto space-y-6 animate-in fade-in duration-300">
-      <div>
-        <h1 className="text-2xl md:text-3xl font-black uppercase tracking-tight text-white">Hallazgos de Supervisión</h1>
-        <p className="mt-1 text-xs text-white/55">Seguimiento de incumplimientos detectados en revisiones de campo.</p>
-      </div>
+      <PageHeader
+        eyebrow="Seguimiento correctivo"
+        title="Hallazgos de supervisión"
+        description="Asigne responsables, plazos y acciones correctivas a los incumplimientos detectados."
+      />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {[
@@ -168,12 +172,14 @@ export default function SupervisionFindingsPage() {
           { label: "Vencidos", value: overdueCount, icon: Clock3, color: "text-orange-300" },
           { label: "Cerrados", value: closedCount, icon: CheckCircle2, color: "text-green-300" },
         ].map((metric) => (
-          <Card key={metric.label} className="bg-[#0c0c0c] border-white/5">
-            <CardContent className="p-4 flex items-center justify-between gap-3">
-              <div><p className="text-[9px] uppercase font-black text-white/45">{metric.label}</p><p className="text-2xl font-black text-white">{metric.value}</p></div>
-              <metric.icon className={`w-5 h-5 ${metric.color}`} />
-            </CardContent>
-          </Card>
+          <StatCard
+            key={metric.label}
+            label={metric.label}
+            value={metric.value}
+            description={metric.label === "Vencidos" ? "Requieren prioridad de seguimiento." : "Estado del universo de hallazgos."}
+            icon={metric.icon}
+            tone={metric.label === "Cerrados" ? "success" : metric.label === "Abiertos" ? "danger" : "warning"}
+          />
         ))}
       </div>
 
@@ -194,7 +200,7 @@ export default function SupervisionFindingsPage() {
       <Card className="bg-[#0c0c0c] border-white/5 overflow-hidden">
         <CardHeader><CardTitle className="text-xs font-black uppercase text-white">Resultados ({filtered.length})</CardTitle></CardHeader>
         <CardContent className="p-0">
-          {isLoading ? <div className="py-16"><Loader2 className="w-6 h-6 animate-spin mx-auto text-primary" /></div> : error ? <div className="py-12 px-4 text-center text-sm text-red-300">{error.message}</div> : filtered.length === 0 ? <div className="py-12 px-4 text-center text-xs uppercase font-black text-white/35">Sin hallazgos para estos filtros</div> : (
+          {isLoading ? <div className="py-16"><Loader2 className="w-6 h-6 animate-spin mx-auto text-primary" /></div> : error ? <div className="py-12 px-4 text-center text-sm text-red-300">{error.message}</div> : filtered.length === 0 ? <EmptyState icon={ShieldAlert} title="Sin hallazgos que coincidan" description="Ajuste los filtros para localizar otro registro de supervisión." /> : (
             <div className="divide-y divide-white/5">
               {filtered.map((finding) => (
                 <div key={finding.id} className="p-4 grid grid-cols-1 lg:grid-cols-[1.3fr_1fr_auto] gap-3 lg:items-center hover:bg-white/[0.02]">
