@@ -545,3 +545,17 @@ export async function flushOfflineMutations(supabase: SupabaseClient) {
   saveQueue(owner.userId!, pending, new Set(queue.map((item) => item.id)));
   return { synced, failed, pending: pending.length, dropped };
 }
+
+export async function retryReviewedSupervision(supabase: SupabaseClient, id: string) {
+  const owner = await getVerifiedOfflineOwner(supabase);
+  if (!owner?.userId) return false;
+  const item = readDroppedQueue(owner.userId).find(row => row.id === id);
+  if (!item || item.table !== "supervisions" || item.action !== "insert" ||
+      item.endpoint !== "/api/supervisions" || !getInsertPayloadId(item.payload)) return false;
+  const current = getOfflineOwnerContext();
+  if (current.userId !== owner.userId || current.generation !== owner.generation) return false;
+  const queued = queueMutation(item, owner.userId);
+  if (!queued) return false;
+  removeDroppedOfflineQueueItem(id);
+  return true;
+}
