@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useSupabase, useUser } from "@/supabase";
 import { useToast } from "@/hooks/use-toast";
 import { useSharedPoll } from "@/hooks/use-shared-poll";
-import { clearDroppedOfflineQueue, flushOfflineMutations, getDroppedOfflineQueueItems, getDroppedOfflineQueueSize, getDroppedOfflineQueueSummary, getOfflineQueueSize, OFFLINE_MUTATIONS_CHANGED_EVENT, removeDroppedOfflineQueueItem } from "@/lib/offline-mutations";
+import { retryReviewedSupervision, clearDroppedOfflineQueue, flushOfflineMutations, getDroppedOfflineQueueItems, getDroppedOfflineQueueSize, getDroppedOfflineQueueSummary, getOfflineQueueSize, OFFLINE_MUTATIONS_CHANGED_EVENT, removeDroppedOfflineQueueItem } from "@/lib/offline-mutations";
 import { clearDroppedOfflineRoundSessionQueue, flushOfflineRoundSessionOperations, getDroppedOfflineRoundSessionQueueItems, getDroppedOfflineRoundSessionQueueSize, getDroppedOfflineRoundSessionQueueSummary, getOfflineRoundSessionQueueSize, OFFLINE_ROUND_SESSION_OPS_CHANGED_EVENT, removeDroppedOfflineRoundSessionQueueItem } from "@/lib/offline-round-session-ops";
 import { classifyOfflineDropReason } from "@/lib/offline-drop-reasons";
 import { isClientPortalMode } from "@/lib/access-control";
@@ -306,6 +306,13 @@ export function OfflineSync() {
                       Descartar
                     </Button>
                   </div>
+                  {item.source === "mutation" && item.title === "supervisions • insert" && (
+                    <Button type="button" size="sm" disabled={!isOnline || syncing} onClick={async () => {
+                      const ok = await retryReviewedSupervision(supabase, item.id).catch(() => false)
+                      refreshPending()
+                      toast({ title: ok ? "Fiscalización devuelta a pendientes" : "No se pudo reintentar. Revise la sesión y el espacio." })
+                    }}>Reintentar fiscalización</Button>
+                  )}
                   <div className="mt-3 grid gap-2 text-xs text-white/70 sm:grid-cols-2">
                     <p><span className="font-semibold text-white/85">Caido:</span> {formatLocalDateTime(item.droppedAt)}</p>
                     <p><span className="font-semibold text-white/85">Detalle:</span> {item.meta}</p>

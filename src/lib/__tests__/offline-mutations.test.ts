@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { flushOfflineMutations, getQueuedOfflineMutationsByTable, runMutationWithOffline } from "@/lib/offline-mutations"
+import { getDroppedOfflineQueueItems, flushOfflineMutations, getQueuedOfflineMutationsByTable, runMutationWithOffline } from "@/lib/offline-mutations"
 import { setOfflineOwner } from "@/lib/offline-owner"
 
 const { fetchInternalApiMock } = vi.hoisted(() => ({
@@ -231,7 +231,7 @@ describe("offline mutations", () => {
     })
 
     setOffline(false)
-    fetchInternalApiMock.mockResolvedValue(new Response(JSON.stringify({ ok: true }), {
+    fetchInternalApiMock.mockResolvedValue(new Response(JSON.stringify({ ok: true, id: "sup-v2" }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     }))
@@ -274,7 +274,7 @@ describe("offline mutations", () => {
     expect(fetchInternalApiMock).not.toHaveBeenCalled()
 
     setOfflineOwner("auth-user-1")
-    fetchInternalApiMock.mockResolvedValue(new Response(JSON.stringify({ ok: true }), {
+    fetchInternalApiMock.mockResolvedValue(new Response(JSON.stringify({ ok: true, id: "supervision-owner-a" }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     }))
@@ -290,6 +290,20 @@ describe("offline mutations", () => {
       expect.objectContaining({ body: JSON.stringify({ id: "supervision-owner-a", operation_name: "OPERACION A" }) })
     )
     expect(getQueuedOfflineMutationsByTable("supervisions")).toHaveLength(0)
+  })
+
+  it.each([409, 503, 200])("does not discard an unconfirmed supervision after HTTP %i", async (status) => {
+    await runMutationWithOffline(offlineSupabase(), {
+      table: "supervisions", action: "insert", endpoint: "/api/supervisions", payload: { id: "owned" },
+    })
+    setOffline(false)
+    fetchInternalApiMock.mockImplementation(async () => new Response(JSON.stringify({
+      ok: status === 200, id: "other", error: status === 409 ? "duplicate supervision submission detected" : "Service unavailable",
+    }), { status }))
+    for (let i = 0; i < 9; i++) {
+      expect((await flushOfflineMutations(offlineSupabase())).synced).toBe(0)
+    }
+    expect(status === 409 ? getDroppedOfflineQueueItems() : getQueuedOfflineMutationsByTable("supervisions")).toHaveLength(1)
   })
 
   it("retains a supervision after a transient synchronization failure", async () => {
