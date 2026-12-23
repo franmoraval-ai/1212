@@ -21,6 +21,8 @@ import {
   IdCard,
   SmartphoneNfc,
   BellRing,
+  Clock3,
+  UserCheck,
   ChevronDown,
   ChevronUp
 } from "lucide-react"
@@ -46,6 +48,8 @@ import { fetchInternalApi } from "@/lib/internal-api"
 import { hasPermission } from "@/lib/access-control"
 import { extractNfcToken } from "@/lib/nfc"
 import { buildAssignedScope, splitAssignedScope } from "@/lib/personnel-assignment"
+import { StatCard } from "@/components/layout/stat-card"
+import { EmptyState } from "@/components/layout/empty-state"
 
 type SupervisionSeedCandidate = {
   key: string
@@ -1879,64 +1883,39 @@ export default function PersonnelPage() {
 
       <div className="space-y-6">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
-            <div className="text-[9px] font-black text-emerald-400 uppercase tracking-widest mb-1">EN LINEA AHORA</div>
-            <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
-              {onlinePersonnel.length}
-            </div>
-            <div className="text-[9px] text-white/50 mt-2 truncate">
-              {onlinePersonnel.slice(0, 3).map((p) => String(p.firstName || "").trim() || "Sin nombre").join(", ") || "Sin usuarios conectados"}
-            </div>
-          </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
-            <div className="text-[9px] font-black text-primary uppercase tracking-widest mb-1">L4 DIRECTIVOS</div>
-            <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
-              {personnel?.filter((p) => getRoleLevel(p as unknown as Record<string, unknown>) === 4).length || 0}
-            </div>
-          </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
-            <div className="text-[9px] font-black text-[#1E3A8A] uppercase tracking-widest mb-1">L3 GERENTES</div>
-            <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
-              {personnel?.filter((p) => getRoleLevel(p as unknown as Record<string, unknown>) === 3).length || 0}
-            </div>
-          </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
-            <div className="text-[9px] font-black text-green-600 uppercase tracking-widest mb-1">L2 SUPERVISORES</div>
-            <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
-              {personnel?.filter((p) => getRoleLevel(p as unknown as Record<string, unknown>) === 2).length || 0}
-            </div>
-          </Card>
-          <Card className="hidden bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5 lg:block">
-            <div className="text-[9px] font-black text-white/50 uppercase tracking-widest mb-1">OFICIALES L1</div>
-            <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
-              {personnel?.filter((p) => getRoleLevel(p as unknown as Record<string, unknown>) === 1).length || 0}
-            </div>
-          </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
-            <div className="text-[9px] font-black text-cyan-300 uppercase tracking-widest mb-1">HORAS L1 30D</div>
-            <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
-              {attendanceLoading ? "..." : formatHoursValue(attendanceSummary?.summary.totalWorkedHours ?? 0)}
-            </div>
-            <div className="text-[9px] text-white/50 mt-2 truncate">
-              Promedio por oficial: {formatHoursValue(attendanceSummary?.summary.averageWorkedHours ?? 0)}
-            </div>
-          </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
-            <div className="text-[9px] font-black text-amber-300 uppercase tracking-widest mb-1">DÍAS LABORADOS 30D</div>
-            <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
-              {attendanceLoading ? "..." : attendanceSummary?.summary.totalWorkedDays ?? 0}
-            </div>
-            <div className="text-[9px] text-white/50 mt-2 truncate">
-              Turnos cerrados: {attendanceSummary?.summary.totalCompletedShifts ?? 0} · Abiertos: {attendanceSummary?.summary.totalOpenShifts ?? 0}
-            </div>
-          </Card>
+          <StatCard
+            label="En línea ahora"
+            value={onlinePersonnel.length}
+            description={onlinePersonnel.slice(0, 3).map((person) => String(person.firstName || "").trim() || "Sin nombre").join(", ") || "Sin usuarios conectados."}
+            icon={UserCheck}
+            tone="success"
+          />
+          <StatCard
+            label="Equipo registrado"
+            value={personnel?.length ?? 0}
+            description={`${personnel?.filter((person) => getRoleLevel(person as unknown as Record<string, unknown>) === 1).length ?? 0} oficiales L1 en el padrón.`}
+            icon={Users}
+          />
+          <StatCard
+            label="Horas L1 · 30 días"
+            value={attendanceLoading ? "..." : formatHoursValue(attendanceSummary?.summary.totalWorkedHours ?? 0)}
+            description={`Promedio por oficial: ${formatHoursValue(attendanceSummary?.summary.averageWorkedHours ?? 0)}.`}
+            icon={Clock3}
+            tone="warning"
+          />
+          <StatCard
+            label="Días laborados · 30 días"
+            value={attendanceLoading ? "..." : attendanceSummary?.summary.totalWorkedDays ?? 0}
+            description={`${attendanceSummary?.summary.totalCompletedShifts ?? 0} turnos cerrados · ${attendanceSummary?.summary.totalOpenShifts ?? 0} abiertos.`}
+            icon={ShieldCheck}
+          />
         </div>
 
-        <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md overflow-hidden">
+        <Card className="overflow-hidden border-white/10 bg-[#0c0c0c] shadow-[0_20px_55px_rgba(0,0,0,0.22)]">
           <CardHeader className="pb-4 px-4 md:px-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <CardTitle className="text-lg md:text-xl font-black text-white uppercase tracking-tight italic">Equipo de guardas</CardTitle>
+                <CardTitle className="text-sm font-black uppercase tracking-wider text-white">Equipo por nivel</CardTitle>
                 <p className="mt-1 text-[10px] uppercase text-white/45">
                   {filteredPersonnel.length} visibles de {personnel?.length ?? 0} perfiles
                 </p>
@@ -1975,9 +1954,7 @@ export default function PersonnelPage() {
               {loading ? (
                 <div className="py-16 flex justify-center"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>
               ) : renderedPersonnel.length === 0 ? (
-                <div className="rounded border border-dashed border-white/15 p-8 text-center text-[10px] font-black uppercase text-white/40">
-                  Ningún usuario coincide con los filtros.
-                </div>
+                <EmptyState icon={Users} title="Sin usuarios que coincidan" description="Ajuste la búsqueda, el nivel o el estado para encontrar otro perfil." />
               ) : personnelGroups.map((group) => (
                 <section key={group.roleLevel} className="overflow-hidden rounded border border-white/10 bg-black/15">
                   <button
@@ -2275,8 +2252,12 @@ export default function PersonnelPage() {
                       ))
                     ) : (
                       <TableRow>
-                        <TableCell colSpan={8} className="h-64 text-center italic text-muted-foreground/30 font-black uppercase tracking-widest text-[10px]">
-                          {personnel?.length ? "Ningún usuario coincide con el filtro." : "Sin registros."}
+                        <TableCell colSpan={8}>
+                          <EmptyState
+                            icon={Users}
+                            title={personnel?.length ? "Sin usuarios que coincidan" : "Sin personal registrado"}
+                            description={personnel?.length ? "Ajuste la búsqueda, el nivel o el estado para encontrar otro perfil." : "Use Alta de oficial para crear el primer perfil operativo."}
+                          />
                         </TableCell>
                       </TableRow>
                     )}
