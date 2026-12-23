@@ -5,8 +5,20 @@ import { isOfficerAuthorizedForStation } from "@/lib/station-officer-authorizati
 import { isStationProfilesSchemaMissing, loadStationProfileForStation } from "@/lib/station-profiles"
 import { validateStationDevice } from "@/lib/station-devices"
 import { loadActiveStationShift } from "@/lib/active-station-shift"
+import { validateAllowedPayloadFields } from "@/lib/api-payload"
+import { normalizeRoundCheckpointDefinitions } from "@/lib/round-evidence"
 
 const ROUND_REPORT_COMPAT_COLUMNS = ["supervisor_name", "supervisor_id"] as const
+const ROUND_REPORT_CREATE_FIELDS = new Set([
+  "id", "round_id", "round_name", "post_name", "officer_id", "officer_name",
+  "attendance_log_id", "station_device_id", "device_user_id",
+  "started_at", "ended_at", "status", "checkpoints_total", "checkpoints_completed",
+  "checkpoint_logs", "notes", "created_at", "supervisor_id", "supervisor_name",
+])
+const ROUND_REPORT_UPDATE_FIELDS = new Set([
+  "id", "round_name", "post_name", "officer_name", "supervisor_name",
+  "status", "notes",
+])
 
 function normalizeText(value: unknown) {
   return String(value ?? "").trim()
@@ -33,9 +45,20 @@ export async function POST(request: Request) {
 
   try {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+    const fieldError = validateAllowedPayloadFields(body, ROUND_REPORT_CREATE_FIELDS)
+    if (fieldError) return NextResponse.json({ error: fieldError }, { status: 400 })
     const row: Record<string, unknown> = {
       ...body,
       officer_id: actor.uid,
+    }
+    if (row.status === undefined) row.status = "PARCIAL"
+    if (!["COMPLETA", "PARCIAL"].includes(String(row.status ?? "").toUpperCase())) {
+      return NextResponse.json({ error: "Estado de boleta inválido." }, { status: 400 })
+    }
+    for (const timestampField of ["started_at", "ended_at", "created_at"]) {
+      if (timestampField in row && (!row[timestampField] || !Number.isFinite(Date.parse(String(row[timestampField]))))) {
+        return NextResponse.json({ error: `${timestampField} debe ser una fecha válida.` }, { status: 400 })
+      }
     }
 
     if (!normalizeText(row.round_name) || !normalizeText(row.post_name)) {
@@ -87,6 +110,62 @@ export async function POST(request: Request) {
       row.attendance_log_id = activeShiftResult.shift.id
       row.station_device_id = deviceValidation.device.id
       row.device_user_id = actor.uid
+
+      const { data: session, error: sessionError } = await admin
+        .from("round_sessions")
+        .select("id,started_at,round_id,officer_id,attendance_log_id")
+        .eq("attendance_log_id", activeShiftResult.shift.id)
+        .eq("round_id", normalizeText(row.round_id))
+        .eq("officer_id", activeShiftResult.shift.officerUserId)
+        .order("started_at", { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      if (sessionError || !session?.id) {
+        return NextResponse.json({ error: "No se encontró la sesión de ronda asociada al turno." }, { status: sessionError ? 500 : 409 })
+      }
+
+      const { data: events, error: eventsError } = await admin
+        .from("round_checkpoint_events")
+        .select("checkpoint_id,checkpoint_name,event_type,lat,lng,accuracy_meters,distance_to_target_meters,inside_geofence,fraud_flag,captured_at")
+        .eq("session_id", String(session.id))
+        .order("captured_at", { ascending: true })
+      if (eventsError) {
+        return NextResponse.json({ error: "No se pudo validar la evidencia de la sesión." }, { status: 500 })
+      }
+
+      const matchedCheckpointIds = new Set(
+        (events ?? [])
+          .filter((event: { event_type?: string | null }) => event.event_type === "checkpoint_match")
+          .map((event: { checkpoint_id?: string | null }) => String(event.checkpoint_id ?? "").trim())
+          .filter(Boolean)
+      )
+      const { data: canonicalRound, error: canonicalRoundError } = await admin
+        .from("rounds")
+        .select("id,name,post,checkpoints")
+        .eq("id", String(session.round_id ?? ""))
+        .maybeSingle()
+      if (canonicalRoundError || !canonicalRound?.id) {
+        return NextResponse.json({ error: "No se pudo validar la definición de la ronda." }, { status: canonicalRoundError ? 500 : 404 })
+      }
+
+      const eventRows = Array.isArray(events) ? events : []
+      const canonicalTotal = normalizeRoundCheckpointDefinitions(canonicalRound.checkpoints).length
+      row.round_name = normalizeText(canonicalRound.name) || normalizeText(row.round_name)
+      row.post_name = normalizeText(canonicalRound.post) || normalizeText(row.post_name)
+      row.checkpoints_total = canonicalTotal
+      row.checkpoints_completed = matchedCheckpointIds.size
+      row.status = canonicalTotal > 0 && matchedCheckpointIds.size >= canonicalTotal
+        ? "COMPLETA"
+        : "PARCIAL"
+      row.started_at = session.started_at
+      row.ended_at = eventRows.length > 0
+        ? String(eventRows[eventRows.length - 1]?.captured_at ?? new Date().toISOString())
+        : new Date().toISOString()
+      row.created_at = new Date().toISOString()
+      row.checkpoint_logs = {
+        source: "server",
+        events: eventRows,
+      }
     }
 
     let { error: insertError } = await admin.from("round_reports").insert(row)
@@ -122,6 +201,8 @@ export async function PATCH(request: Request) {
 
   try {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+    const fieldError = validateAllowedPayloadFields(body, ROUND_REPORT_UPDATE_FIELDS)
+    if (fieldError) return NextResponse.json({ error: fieldError }, { status: 400 })
     const id = normalizeText(body.id)
     if (!id) {
       return NextResponse.json({ error: "Falta id." }, { status: 400 })
@@ -166,6 +247,8 @@ export async function DELETE(request: Request) {
 
   try {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+    const fieldError = validateAllowedPayloadFields(body, new Set(["id"]))
+    if (fieldError) return NextResponse.json({ error: fieldError }, { status: 400 })
     const id = normalizeText(body.id)
     if (!id) {
       return NextResponse.json({ error: "Falta id." }, { status: 400 })

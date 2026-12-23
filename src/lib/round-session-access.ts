@@ -8,6 +8,9 @@ type RoundSessionRow = {
   supervisor_id: string | null
   device_user_id: string | null
   status: string | null
+  started_at: string | null
+  round_name: string | null
+  post_name: string | null
 }
 
 function normalize(value: unknown) {
@@ -21,7 +24,7 @@ export async function getAuthorizedRoundSession(
 ) {
   const { data: session, error } = await admin
     .from("round_sessions")
-    .select("id, round_id, officer_id, supervisor_id, device_user_id, status")
+    .select("id, round_id, officer_id, supervisor_id, device_user_id, status, started_at, round_name, post_name")
     .eq("id", sessionId)
     .limit(1)
     .maybeSingle<RoundSessionRow>()

@@ -101,7 +101,25 @@ function createAdminStub() {
     builder.maybeSingle = () => {
       if (table === "rounds") {
         return Promise.resolve({
-          data: { id: "round-1", name: "Ronda Norte", post: "Casa Pavas", status: "Activa" },
+          data: {
+            id: "round-1",
+            name: "Ronda Norte",
+            post: "Casa Pavas",
+            status: "Activa",
+            checkpoints: [{ name: "Punto 1" }],
+          },
+          error: null,
+        })
+      }
+      if (table === "round_sessions") {
+        return Promise.resolve({
+          data: {
+            id: "session-1",
+            started_at: "2026-04-01T15:10:00.000Z",
+            round_id: "round-1",
+            officer_id: "local-l1-smoke",
+            attendance_log_id: "shift-1",
+          },
           error: null,
         })
       }
@@ -228,11 +246,14 @@ describe("L1 Critical Flow Smoke Tests", () => {
     const response = await createRoundReport(
       makeRequest("http://localhost/api/round-reports", {
         id: "report-smoke-1",
+        round_id: "round-1",
         round_name: "Ronda Norte",
         post_name: "Casa Pavas",
         attendance_log_id: "shift-1",
         status: "COMPLETA",
-        checkpoints: [{ name: "Punto 1", scanned: true }],
+        checkpoints_total: 1,
+        checkpoints_completed: 1,
+        checkpoint_logs: { checkpoints: [{ name: "Punto 1", scanned: true }] },
       }),
     )
 

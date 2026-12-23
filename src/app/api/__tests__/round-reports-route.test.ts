@@ -24,7 +24,11 @@ vi.mock("@/lib/active-station-shift", () => ({ loadActiveStationShift: loadActiv
 
 import { DELETE, PATCH, POST } from "@/app/api/round-reports/route"
 
-function createAdminStub() {
+function createAdminStub(options: {
+  session?: Record<string, unknown> | null
+  sessionError?: { message: string } | null
+  events?: Record<string, unknown>[]
+} = {}) {
   const inserts: unknown[] = []
   const updates: unknown[] = []
   const deletes: unknown[] = []
@@ -36,6 +40,64 @@ function createAdminStub() {
     deletes,
     client: {
       from(table: string) {
+        if (table === "rounds") {
+          const query = {
+            select: vi.fn(),
+            eq: vi.fn(),
+            maybeSingle: vi.fn(async () => ({
+              data: {
+                id: "round-1",
+                name: "Ronda Norte",
+                post: "Casa Pavas",
+                checkpoints: [{ id: "cp-1" }, { id: "cp-2" }, { id: "cp-3" }],
+              },
+              error: null,
+            })),
+          }
+          query.select.mockReturnValue(query)
+          query.eq.mockReturnValue(query)
+          return query
+        }
+        if (table === "round_sessions") {
+          const query = {
+            select: vi.fn(),
+            eq: vi.fn(),
+            order: vi.fn(),
+            limit: vi.fn(),
+            maybeSingle: vi.fn(async () => ({
+              data: options.session === undefined ? {
+                id: "session-1",
+                started_at: "2026-04-01T15:10:00.000Z",
+                round_id: "round-1",
+                officer_id: "officer-1",
+                attendance_log_id: "shift-1",
+              } : options.session,
+              error: options.sessionError ?? null,
+            })),
+          }
+          query.select.mockReturnValue(query)
+          query.eq.mockReturnValue(query)
+          query.order.mockReturnValue(query)
+          query.limit.mockReturnValue(query)
+          return query
+        }
+        if (table === "round_checkpoint_events") {
+          const query = {
+            select: vi.fn(),
+            eq: vi.fn(),
+            order: vi.fn(async () => ({
+              data: options.events ?? [{
+                checkpoint_id: "cp-1",
+                event_type: "checkpoint_match",
+                captured_at: "2026-04-01T15:20:00.000Z",
+              }],
+              error: null,
+            })),
+          }
+          query.select.mockReturnValue(query)
+          query.eq.mockReturnValue(query)
+          return query
+        }
         return {
           insert(values: unknown) {
             inserts.push({ table, values })
@@ -97,7 +159,16 @@ describe("/api/round-reports", () => {
     const response = await POST(new Request("http://localhost/api/round-reports", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: "report-1", round_name: "Ronda Norte", post_name: "Casa Pavas", attendance_log_id: "shift-1", officer_id: "tampered" }),
+      body: JSON.stringify({
+        id: "report-1",
+        round_id: "round-1",
+        round_name: "Ronda Norte",
+        post_name: "Casa Pavas",
+        attendance_log_id: "shift-1",
+        officer_id: "tampered",
+        checkpoints_total: 3,
+        checkpoints_completed: 3,
+      }),
     }))
     const body = await response.json()
 
@@ -113,6 +184,13 @@ describe("/api/round-reports", () => {
           station_device_id: "device-1",
           device_user_id: "auth-l1",
           round_name: "Ronda Norte",
+          checkpoints_total: 3,
+          checkpoints_completed: 1,
+          status: "PARCIAL",
+          checkpoint_logs: {
+            source: "server",
+            events: [expect.objectContaining({ checkpoint_id: "cp-1", event_type: "checkpoint_match" })],
+          },
         }),
       }),
     ])
@@ -154,6 +232,76 @@ describe("/api/round-reports", () => {
       table: "round_reports",
       values: expect.not.objectContaining({ supervisor_name: expect.anything() }),
     }))
+  })
+
+  it("rejects a report when no canonical round session exists", async () => {
+    const admin = createAdminStub({ session: null })
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: admin.client,
+      actor: {
+        uid: "auth-l1",
+        userId: "local-l1",
+        email: "oficial@demo.test",
+        firstName: "Oficial",
+        status: "Activo",
+        assigned: "BCR | Casa Pavas",
+        roleLevel: 1,
+        customPermissions: [],
+      },
+      error: null,
+      status: 200,
+    })
+
+    const response = await POST(new Request("http://localhost/api/round-reports", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "report-without-session",
+        round_id: "round-1",
+        round_name: "Ronda Norte",
+        post_name: "Casa Pavas",
+        attendance_log_id: "shift-1",
+        checkpoints_total: 3,
+        checkpoints_completed: 3,
+      }),
+    }))
+
+    expect(response.status).toBe(409)
+    expect(admin.inserts).toHaveLength(0)
+  })
+
+  it("rejects a report tied to a different round", async () => {
+    const admin = createAdminStub({ session: null })
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: admin.client,
+      actor: {
+        uid: "auth-l1",
+        userId: "local-l1",
+        email: "oficial@demo.test",
+        firstName: "Oficial",
+        status: "Activo",
+        assigned: "BCR | Casa Pavas",
+        roleLevel: 1,
+        customPermissions: [],
+      },
+      error: null,
+      status: 200,
+    })
+
+    const response = await POST(new Request("http://localhost/api/round-reports", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "report-wrong-round",
+        round_id: "round-2",
+        round_name: "Otra ronda",
+        post_name: "Casa Pavas",
+        attendance_log_id: "shift-1",
+      }),
+    }))
+
+    expect(response.status).toBe(409)
+    expect(admin.inserts).toHaveLength(0)
   })
 
   it("rejects non-L4 delete attempts", async () => {

@@ -69,7 +69,13 @@ function createRoundsAdminStub() {
                 },
                 maybeSingle() {
                   return Promise.resolve({
-                    data: { id: "round-1", name: "Ronda Pavas", post: "Casa Pavas", status: "Activa" },
+                    data: {
+                      id: "round-1",
+                      name: "Ronda Pavas",
+                      post: "Casa Pavas",
+                      status: "Activa",
+                      checkpoints: Array.from({ length: 7 }, (_, index) => ({ name: `CP-${index + 1}` })),
+                    },
                     error: null,
                   })
                 },
