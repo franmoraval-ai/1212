@@ -357,9 +357,16 @@ function getOfflineMutationPriority(item: OfflineMutation) {
 async function executeOnline(supabase: SupabaseClient, request: MutationRequest): Promise<MutationErrorLike> {
   try {
     if (request.endpoint) {
+      let payload = request.payload;
+      if (request.table === "supervisions" && request.action === "insert" && request.endpoint === "/api/supervisions" && isObjectPayload(payload)) {
+        // Older owned queue items include this server-managed field. Keep the stored
+        // evidence intact and let the authenticated API assign supervisor identity.
+        payload = { ...payload };
+        delete payload.supervisor_id;
+      }
       const response = await fetchInternalApi(supabase, request.endpoint, {
         method: request.action === "insert" ? "POST" : request.action === "update" ? "PATCH" : "DELETE",
-        body: JSON.stringify(request.payload ?? {}),
+        body: JSON.stringify(payload ?? {}),
       });
       if (response.ok) return null;
       const body = (await response.json().catch(() => null)) as { error?: unknown } | null;

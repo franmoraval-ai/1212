@@ -1027,6 +1027,7 @@ export default function SupervisionPage() {
       const observations = formData.observations.trim() || findingObservation
 
       const row = toSnakeCaseKeys({
+        // Id fijo por envío para evitar duplicados por doble click/reintento de red.
         id: submissionId,
         operationName: formData.operationName,
         officerRegistryId: formData.officerRegistryId,
@@ -1040,8 +1041,7 @@ export default function SupervisionPage() {
         lugar: formData.lugar || undefined,
         propertyDetails: formData.type === "Propiedad" ? formData.propertyDetails : undefined,
         photos,
-        // Id fijo por envío para evitar duplicados por doble click/reintento de red.
-        supervisorId: user.uid,
+        // El servidor asigna la identidad del supervisor desde la sesión autenticada.
         createdAt: nowIso(),
         status: statusValue,
         checklist: checklistV2?.checklist,

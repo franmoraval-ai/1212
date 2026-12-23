@@ -182,7 +182,7 @@ describe("/api/supervisions", () => {
     isOfficerAuthorizedForStationMock.mockResolvedValue({ ok: true, error: null, isAuthorized: true, source: "catalog" })
   })
 
-  it("stamps actor identity and falls back when optional supervision columns are missing", async () => {
+  it.each([2, 3, 4])("stamps L%i actor identity and falls back when optional supervision columns are missing", async (roleLevel) => {
     const admin = createAdminStub()
     getAuthenticatedActorMock.mockResolvedValue({
       admin: admin.client,
@@ -193,7 +193,7 @@ describe("/api/supervisions", () => {
         firstName: "Supervisora",
         status: "Activo",
         assigned: "BCR | Casa Pavas",
-        roleLevel: 2,
+        roleLevel,
         customPermissions: [],
       },
       error: null,
@@ -265,9 +265,10 @@ describe("/api/supervisions", () => {
     expect(response.status).toBe(403)
   })
 
-  it("rejects unknown supervision create fields", async () => {
+  it.each(["created_by", "supervisor_id", "recorded_by_user_id"])("rejects forbidden supervision create field %s", async (field) => {
+    const admin = createAdminStub()
     getAuthenticatedActorMock.mockResolvedValue({
-      admin: createAdminStub().client,
+      admin: admin.client,
       actor: {
         uid: "auth-l2",
         userId: "local-l2",
@@ -282,11 +283,12 @@ describe("/api/supervisions", () => {
     const response = await POST(new Request("http://localhost/api/supervisions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ operation_name: "BCR", review_post: "Casa Pavas", created_by: "attacker" }),
+      body: JSON.stringify({ operation_name: "BCR", review_post: "Casa Pavas", [field]: "attacker" }),
     }))
 
     expect(response.status).toBe(400)
-    await expect(response.json()).resolves.toMatchObject({ error: "Campo no permitido: created_by." })
+    await expect(response.json()).resolves.toMatchObject({ error: `Campo no permitido: ${field}.` })
+    expect(admin.inserts).toEqual([])
   })
 
   it("rejects a new supervision without a registered officer UUID", async () => {

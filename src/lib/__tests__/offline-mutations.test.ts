@@ -217,13 +217,14 @@ describe("offline mutations", () => {
     expect(executionOrder).toEqual(["round_reports", "incidents"])
   })
 
-  it("flushes server-mediated mutations through their authenticated endpoint", async () => {
+  it("flushes legacy supervision payloads without client supervisor identity through their authenticated endpoint", async () => {
     await runMutationWithOffline(offlineSupabase(), {
       table: "supervisions",
       action: "insert",
       endpoint: "/api/supervisions",
       payload: {
         id: "sup-v2",
+        supervisor_id: "legacy-supervisor",
         checklist_version: 2,
         findings: [{ checklist_key: "uniform", description: "Uniforme incompleto" }],
       },
@@ -242,7 +243,14 @@ describe("offline mutations", () => {
     expect(fetchInternalApiMock).toHaveBeenCalledWith(
       expect.anything(),
       "/api/supervisions",
-      expect.objectContaining({ method: "POST" })
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          id: "sup-v2",
+          checklist_version: 2,
+          findings: [{ checklist_key: "uniform", description: "Uniforme incompleto" }],
+        }),
+      })
     )
     expect(fromMock).not.toHaveBeenCalled()
   })
@@ -252,7 +260,7 @@ describe("offline mutations", () => {
       table: "supervisions",
       action: "insert",
       endpoint: "/api/supervisions",
-      payload: { id: "supervision-owner-a", operation_name: "OPERACION A" },
+      payload: { id: "supervision-owner-a", operation_name: "OPERACION A", supervisor_id: "auth-user-1" },
     })
 
     setOffline(false)
@@ -276,6 +284,11 @@ describe("offline mutations", () => {
 
     await expect(flushOfflineMutations(userASupabase)).resolves.toMatchObject({ synced: 1, pending: 0 })
     expect(fetchInternalApiMock).toHaveBeenCalledTimes(1)
+    expect(fetchInternalApiMock).toHaveBeenCalledWith(
+      userASupabase,
+      "/api/supervisions",
+      expect.objectContaining({ body: JSON.stringify({ id: "supervision-owner-a", operation_name: "OPERACION A" }) })
+    )
     expect(getQueuedOfflineMutationsByTable("supervisions")).toHaveLength(0)
   })
 
