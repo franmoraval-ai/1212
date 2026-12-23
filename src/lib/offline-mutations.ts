@@ -32,6 +32,7 @@ export interface MutationRequest {
   action: MutationAction;
   payload?: Record<string, unknown> | Record<string, unknown>[];
   match?: Record<string, Primitive>;
+  supervisionOwner?: ReturnType<typeof getOfflineOwnerContext>;
   forceQueue?: boolean;
   queueError?: string;
   endpoint?: string;
@@ -367,9 +368,11 @@ async function executeOnline(supabase: SupabaseClient, request: MutationRequest)
       const response = await fetchInternalApi(supabase, request.endpoint, {
         method: request.action === "insert" ? "POST" : request.action === "update" ? "PATCH" : "DELETE",
         body: JSON.stringify(payload ?? {}),
+        ...(request.supervisionOwner ? { supervisionOwner: request.supervisionOwner } : {}),
       });
-      if (response.ok) return null;
-      const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
+      if (response.ok && !request.supervisionOwner) return null;
+      const body = (await response.json().catch(() => null)) as { error?: unknown; ok?: boolean; id?: string } | null;
+      if (response.ok && body?.ok && body.id && body.id === getInsertPayloadId(payload)) return null;
       return { message: String(body?.error ?? `HTTP ${response.status}`) };
     }
 
@@ -406,7 +409,7 @@ async function executeOnlineWithCompatibility(supabase: SupabaseClient, request:
   if (
     request.table === "supervisions" &&
     request.action === "insert" &&
-    isSchemaCompatibilityError(message)
+    !request.endpoint && isSchemaCompatibilityError(message)
   ) {
     error = await executeOnline(supabase, {
       ...request,
@@ -488,7 +491,9 @@ export async function flushOfflineMutations(supabase: SupabaseClient) {
     if (!currentOwner || currentOwner.userId !== owner.userId || currentOwner.generation !== owner.generation) {
       return { synced, failed, pending: readQueue(owner.userId).length, dropped };
     }
+    const supervision = item.table === "supervisions" && item.action === "insert" && item.endpoint === "/api/supervisions";
     const error = await executeOnlineWithCompatibility(supabase, {
+      ...(supervision ? { supervisionOwner: owner } : {}),
       table: item.table,
       action: item.action,
       payload: item.payload,
@@ -502,13 +507,18 @@ export async function flushOfflineMutations(supabase: SupabaseClient) {
     }
 
     const message = getErrorMessage(error);
-    if (isDuplicateLikeError(message)) {
+    if (!supervision && isDuplicateLikeError(message)) {
       // Duplicados bloqueados por BD se consideran sincronizados para liberar cola.
       synced += 1;
       continue;
     }
 
     const nextAttempts = item.attempts + 1;
+    if (supervision && !isPermanentMutationError(message) && !isDuplicateLikeError(message)) {
+      pending.push({ ...item, attempts: nextAttempts, lastError: message });
+      failed += 1;
+      continue;
+    }
 
     if (isConnectivityError(message)) {
       if (nextAttempts < MAX_RETRY_ATTEMPTS) {
@@ -521,7 +531,7 @@ export async function flushOfflineMutations(supabase: SupabaseClient) {
       continue;
     }
 
-    if (isPermanentMutationError(message) || nextAttempts >= MAX_RETRY_ATTEMPTS) {
+    if ((supervision && isDuplicateLikeError(message)) || isPermanentMutationError(message) || nextAttempts >= MAX_RETRY_ATTEMPTS) {
       quarantineDroppedMutation(item, message || "Error permanente en sincronización offline.");
       dropped += 1;
       failed += 1;

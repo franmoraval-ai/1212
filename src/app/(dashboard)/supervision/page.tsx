@@ -43,7 +43,8 @@ import Image from "next/image"
 import { buildEvidenceBundle, evaluateGeoRisk } from "@/lib/field-intel"
 import { useSearchParams } from "next/navigation"
 import { fetchInternalApi } from "@/lib/internal-api"
-import { runMutationWithOffline } from "@/lib/offline-mutations"
+import { getOfflineOwnerContext } from "@/lib/offline-owner"
+import { readDraft, writeEntry, sameOwner } from "@/lib/supervision-store"
 import { PageHeader } from "@/components/layout/page-header"
 import { downloadDataUrlAsFile, estimateDataUrlSizeKb, openDataUrlInNewTab, optimizeImageFileToDataUrl } from "@/lib/image-utils"
 import {
@@ -122,6 +123,11 @@ type WhatsappRecipient = {
 }
 
 export default function SupervisionPage() {
+  const { user } = useSupabase()
+  return user ? <SupervisionForm key={user.uid} /> : null
+}
+
+function SupervisionForm() {
   const { supabase, user } = useSupabase()
   const { isUserLoading } = useUser()
   const searchParams = useSearchParams()
@@ -170,7 +176,12 @@ export default function SupervisionPage() {
   const prefillAppliedRef = useRef(false)
   const contextErrorShownRef = useRef(false)
   const saveLockRef = useRef(false)
-  const draftPayloadRef = useRef<unknown>(null)
+  const [owner] = useState(getOfflineOwnerContext)
+  const [draftReady, setDraftReady] = useState(false)
+  const [draftStatus, setDraftStatus] = useState("Recuperando borrador…")
+  const [processing, setProcessing] = useState(0)
+  const writes = useRef(Promise.resolve())
+  const [gpsTime, setGpsTime] = useState("")
   const roleLevel = Number(user?.roleLevel ?? 1)
   const canEditSupervisionRecords = roleLevel >= 4
   const canEditSupervisionStatusNotes = roleLevel >= 2
@@ -211,7 +222,6 @@ export default function SupervisionPage() {
     error: supervisionContextError,
     reload,
     loadMoreReports,
-    addOptimisticReport,
   } = useSupervisionContext()
 
   useEffect(() => {
@@ -506,22 +516,31 @@ export default function SupervisionPage() {
 
   useEffect(() => {
     if (typeof window === "undefined" || !draftStorageKey) return
+    let stopped = false
+    let failed = false
+    async function restore(key: string) {
     try {
-      const raw = window.localStorage.getItem(draftStorageKey)
+      const saved = await readDraft(owner)
+      if (stopped || !sameOwner(owner)) return
+      const raw = saved ? JSON.stringify(saved.data) : window.localStorage.getItem(key)
       if (!raw) return
       const parsed = JSON.parse(raw) as {
         formData?: Partial<typeof formData> & {
           checklist?: Record<SupervisionChecklistKey, boolean>
           checklistReasons?: Record<SupervisionChecklistKey, string>
         }
+        photos?: string[]
+        gpsTime?: string
         activeTab?: string
         storedAt?: string
       }
       const storedAt = new Date(String(parsed.storedAt ?? ""))
-      if (Number.isNaN(storedAt.getTime()) || Date.now() - storedAt.getTime() > SUPERVISION_DRAFT_TTL_MS) {
-        window.localStorage.removeItem(draftStorageKey)
+      if (!saved && (Number.isNaN(storedAt.getTime()) || Date.now() - storedAt.getTime() > SUPERVISION_DRAFT_TTL_MS)) {
+        window.localStorage.removeItem(key)
         return
       }
+      if (Array.isArray(parsed.photos)) setPhotos(parsed.photos)
+      setGpsTime(parsed.gpsTime ?? "")
       if (parsed.formData) {
         const { checklist, checklistReasons, ...draftFormData } = parsed.formData
         const checklistEntries = draftFormData.checklistEntries ?? Object.fromEntries(
@@ -536,43 +555,34 @@ export default function SupervisionPage() {
       if (parsed.activeTab === "new" || parsed.activeTab === "list") {
         setActiveTab(parsed.activeTab)
       }
+      if (saved) setDraftStatus("Borrador recuperado")
     } catch {
+      failed = true
+      if (!stopped) setDraftStatus("No se pudo recuperar el borrador. Revise el almacenamiento.")
+      return
+    } finally {
+      if (!failed && !stopped && sameOwner(owner)) setDraftReady(true)
+    }
+    }
+    void restore(draftStorageKey)
+    return () => { stopped = true }
+  }, [draftStorageKey, owner])
+
+  useEffect(() => {
+    if (!draftReady || !draftStorageKey || !sameOwner(owner) || saveLockRef.current) return
+    const data = { formData, photos, gpsTime, activeTab, storedAt: nowIso() }
+    writes.current = writes.current.then(async () => {
+      await writeEntry(owner, { owner: owner.userId!, id: "draft", saved: Date.now(), data })
       window.localStorage.removeItem(draftStorageKey)
-      // Si el borrador esta corrupto, se ignora silenciosamente.
-    }
-  }, [draftStorageKey])
+      setDraftStatus("Borrador guardado en este dispositivo")
+    }).catch(() => setDraftStatus("No se guardó el borrador. Revise el espacio disponible."))
+  }, [activeTab, draftStorageKey, formData, photos, draftReady, owner, gpsTime])
 
   useEffect(() => {
-    if (typeof window === "undefined" || !draftStorageKey) return
-    const payload = {
-      formData,
-      activeTab: activeTab === "new" ? "new" : "list",
-      storedAt: new Date().toISOString(),
-    }
-    draftPayloadRef.current = payload
-    const timer = window.setTimeout(() => {
-      try {
-        window.localStorage.setItem(draftStorageKey, JSON.stringify(payload))
-      } catch {
-        window.localStorage.removeItem(draftStorageKey)
-      }
-    }, 500)
-    return () => window.clearTimeout(timer)
-  }, [activeTab, draftStorageKey, formData])
-
-  useEffect(() => {
-    if (typeof window === "undefined" || !draftStorageKey) return
-    const persistBeforePageHide = () => {
-      if (!draftPayloadRef.current) return
-      try {
-        window.localStorage.setItem(draftStorageKey, JSON.stringify(draftPayloadRef.current))
-      } catch {
-        // Keep navigation responsive when storage is unavailable or full.
-      }
-    }
-    window.addEventListener("pagehide", persistBeforePageHide)
-    return () => window.removeEventListener("pagehide", persistBeforePageHide)
-  }, [draftStorageKey])
+    const refresh = () => { void reload(false) }
+    window.addEventListener("ho:supervision-confirmed", refresh)
+    return () => window.removeEventListener("ho:supervision-confirmed", refresh)
+  }, [reload])
 
   const handleUseLastRecord = () => {
     const last = visibleReports[0]
@@ -619,6 +629,7 @@ export default function SupervisionPage() {
     }
 
     const applyGpsPoint = (position: GeolocationPosition) => {
+      setGpsTime(new Date(position.timestamp || Date.now()).toISOString())
       const accuracy = Number(position.coords.accuracy ?? 0)
       setFormData((prev) => ({
         ...prev,
@@ -694,6 +705,7 @@ export default function SupervisionPage() {
     }
 
     try {
+      setProcessing(n => n + 1)
       const optimized = await Promise.all(
         selected.map((file) => optimizeImageFileToDataUrl(file, {
           maxWidth: 1600,
@@ -721,6 +733,8 @@ export default function SupervisionPage() {
         description: "No se pudieron procesar las imagenes seleccionadas.",
         variant: "destructive",
       })
+    } finally {
+      setProcessing(n => n - 1)
     }
 
     if (files.length > selected.length) {
@@ -964,7 +978,7 @@ export default function SupervisionPage() {
   }
 
   const handleAddReport = async () => {
-    if (!user || isSaving || saveLockRef.current) return
+    if (!user || isSaving || saveLockRef.current || processing || !draftReady) return
 
     saveLockRef.current = true
     setIsSaving(true)
@@ -1021,7 +1035,7 @@ export default function SupervisionPage() {
         return
       }
 
-      const gpsPoint = formData.gps ? { ...formData.gps, capturedAt: nowIso() } : null
+      const gpsPoint = formData.gps ? { ...formData.gps, capturedAt: gpsTime || nowIso() } : null
       const geoRisk = evaluateGeoRisk(gpsPoint)
       const findingObservation = checklistV2?.findings.map((finding) => finding.description).filter(Boolean).join(" | ") ?? ""
       const observations = formData.observations.trim() || findingObservation
@@ -1070,6 +1084,7 @@ export default function SupervisionPage() {
       const resetFormAfterSave = () => {
         setActiveTab("list")
         setPhotos([])
+        setGpsTime("")
         setFormData({
           operationName: "",
           officerRegistryId: "",
@@ -1086,120 +1101,24 @@ export default function SupervisionPage() {
           propertyDetails: { luz: "", perimetro: "", sacate: "", danosPropiedad: "" },
           observations: "",
         })
-        if (typeof window !== "undefined" && draftStorageKey) {
-          window.localStorage.removeItem(draftStorageKey)
-        }
+
       }
 
-      const queueReportForOffline = async (queueError?: string) => {
-        const offlineResult = await runMutationWithOffline(supabase, {
-          table: "supervisions",
-          action: "insert",
-          payload: row,
-          endpoint: "/api/supervisions",
-          forceQueue: true,
-          queueError,
-        })
-
-        if (offlineResult.queued) {
-          toast({
-            title: "SIN CONEXIÓN — Guardado localmente",
-            description: "La supervisión se enviará automáticamente al recuperar señal.",
-          })
-          void reload(false)
-          resetFormAfterSave()
-          return true
-        }
-
-        toast({
-          title: "Sin conexión",
-          description: offlineResult.error || "No se pudo guardar la supervisión. Recupere señal e intente de nuevo.",
-          variant: "destructive",
-        })
-        return false
-      }
-
-      let response: Response
-      try {
-        response = await fetchInternalApi(supabase, "/api/supervisions", {
-          method: "POST",
-          body: JSON.stringify(row),
-        })
-      } catch {
-        // If internal API is unreachable, force queue even when navigator reports online.
-        await queueReportForOffline("fetch failed")
+      if (owner.userId !== user.uid || !sameOwner(owner)) {
+        toast({ title: "Sesión modificada. Vuelva a abrir la revisión.", variant: "destructive" })
         return
       }
-      const result = (await response.json().catch(() => null)) as { error?: string; warning?: string | null } | null
-      if (!response.ok) {
-        const rawMessage = String(result?.error || "")
-        const normalized = rawMessage.toLowerCase()
-        const transientServerFailure =
-          response.status >= 500 ||
-          normalized.includes("service unavailable") ||
-          normalized.includes("gateway timeout") ||
-          normalized.includes("temporarily unavailable") ||
-          normalized.includes("failed to fetch")
-        const duplicateBlocked =
-          normalized.includes("duplicate supervision submission detected") ||
-          normalized.includes("duplicate key value")
-        const payloadTooLarge =
-          normalized.includes("payload too large") ||
-          normalized.includes("request entity too large") ||
-          normalized.includes("413") ||
-          normalized.includes("too large")
-        const schemaMismatch =
-          normalized.includes("officer_phone") ||
-          normalized.includes("evidence_bundle") ||
-          normalized.includes("geo_risk")
-
-        if (duplicateBlocked) {
-          toast({
-            title: "Duplicado bloqueado",
-            description: "Ya existia un envio igual reciente. Evitamos guardar la supervision dos veces.",
-          })
-          return
-        }
-
-        if (transientServerFailure) {
-          await queueReportForOffline(rawMessage || `http-${response.status}`)
-          return
-        }
-
-        if (!schemaMismatch && !payloadTooLarge) {
-          toast({ title: "Error", description: rawMessage || "No se pudo guardar la supervision.", variant: "destructive" })
-          return
-        }
-
-        if (payloadTooLarge) {
-          toast({
-            title: "Fotos demasiado pesadas",
-            description: "Reduzca cantidad o calidad de fotos y reintente.",
-            variant: "destructive",
-          })
-          return
-        }
-
-        toast({ title: "Error", description: rawMessage || "No se pudo guardar la supervision.", variant: "destructive" })
+      if (new Blob([JSON.stringify(row)]).size > 4_000_000) {
+        toast({ title: "La revisión supera 4 MB. Reduzca las fotos antes de enviar.", variant: "destructive" })
         return
       }
-
-      addOptimisticReport(row)
-
-      if (result?.warning) {
-        toast({
-          title: "Registro guardado con compatibilidad",
-          description: String(result.warning),
-          variant: "destructive",
-        })
-      } else {
-        toast({
-          title: "REGISTRO GUARDADO",
-          description: "Fiscalización almacenada exitosamente.",
-        })
-      }
-      void reload(false)
+      await writes.current
+      await writeEntry(owner, { owner: user.uid, id: submissionId, data: row, saved: Date.now() }, true)
+      if (!sameOwner(owner)) return
+      toast({ title: "Fiscalización guardada en el dispositivo", description: "Pendiente de confirmación del servidor." })
       resetFormAfterSave()
+    } catch {
+      toast({ title: "No se pudo completar el guardado local. Revise el espacio y la sesión.", variant: "destructive" })
     } finally {
       saveLockRef.current = false
       setIsSaving(false)
@@ -1522,7 +1441,7 @@ export default function SupervisionPage() {
     }
   }
 
-  if (isUserLoading) return null
+  if (isUserLoading || !draftReady) return <p role="status">{draftStatus}</p>
 
   const selectedChecklist = (selectedReport?.checklist as Record<string, unknown> | undefined) ?? {}
   const selectedReasons = (selectedReport?.checklistReasons as Record<string, unknown> | undefined) ?? {}
@@ -1905,6 +1824,7 @@ export default function SupervisionPage() {
         </DialogContent>
       </Dialog>
 
+      {activeTab === "new" && <p role="status" className="text-xs text-amber-300">{processing ? "Procesando fotografías…" : draftStatus}</p>}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <PageHeader
           eyebrow="Supervisión en campo"
@@ -2317,7 +2237,7 @@ export default function SupervisionPage() {
                   </div>
                   <div className="flex flex-col sm:flex-row gap-4 pt-4">
                     <Button type="button" variant="ghost" onClick={() => setActiveTab("list")} className="flex-1 h-14 font-black uppercase text-[10px]">Cancelar</Button>
-                    <Button type="button" onClick={handleAddReport} disabled={isSaving} className="flex-[2] h-14 bg-primary text-black font-black uppercase tracking-widest text-[11px] disabled:opacity-60">
+                    <Button type="button" onClick={handleAddReport} disabled={isSaving || processing > 0 || !draftReady} className="flex-[2] h-14 bg-primary text-black font-black uppercase tracking-widest text-[11px] disabled:opacity-60">
                       {isSaving ? "Guardando..." : "Guardar Fiscalización de Campo"}
                     </Button>
                   </div>
@@ -2457,7 +2377,7 @@ export default function SupervisionPage() {
 
                 <div className="flex flex-col sm:flex-row gap-4 pt-4">
                   <Button type="button" variant="ghost" onClick={() => setActiveTab("list")} className="flex-1 h-14 font-black uppercase text-[10px]">Cancelar</Button>
-                  <Button type="button" onClick={handleAddReport} disabled={isSaving} className="flex-[2] h-14 bg-primary text-black font-black uppercase tracking-widest text-[11px] disabled:opacity-60">
+                  <Button type="button" onClick={handleAddReport} disabled={isSaving || processing > 0 || !draftReady} className="flex-[2] h-14 bg-primary text-black font-black uppercase tracking-widest text-[11px] disabled:opacity-60">
                     {isSaving ? "Guardando..." : "Guardar Fiscalización de Campo"}
                   </Button>
                 </div>

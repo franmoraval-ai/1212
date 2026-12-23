@@ -1,3 +1,4 @@
+import { getOfflineOwnerContext, type OfflineOwnerContext } from "./offline-owner"
 import type { SupabaseClient } from "@supabase/supabase-js"
 
 type InternalApiOptions = {
@@ -79,9 +80,24 @@ async function buildInternalApiHeaders(
 export async function fetchInternalApi(
   supabase: SupabaseClient,
   input: string,
-  init: RequestInit = {},
+  init: RequestInit & { supervisionOwner?: OfflineOwnerContext } = {},
   options: InternalApiOptions = {}
 ) {
+  const { supervisionOwner, ...request } = init
+  if (supervisionOwner) {
+    // Pin the access token and never fall back to another session's cookies.
+    const { data } = await supabase.auth.getSession()
+    const current = getOfflineOwnerContext()
+    const session = data.session
+    if (!supervisionOwner.userId || !session?.access_token || session.user.id !== supervisionOwner.userId ||
+        current.userId !== supervisionOwner.userId || current.generation !== supervisionOwner.generation) {
+      throw new Error("Sesión pendiente de verificación")
+    }
+    const headers = new Headers(request.headers)
+    headers.set("Content-Type", "application/json")
+    headers.set("Authorization", `Bearer ${session.access_token}`)
+    return fetch(input, { ...request, headers, credentials: "omit", redirect: "error" })
+  }
   const resolvedOptions: Required<InternalApiOptions> = {
     refreshIfMissingToken: options.refreshIfMissingToken ?? true,
     retryOnUnauthorized: options.retryOnUnauthorized ?? true,

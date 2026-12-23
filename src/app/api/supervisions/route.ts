@@ -468,12 +468,17 @@ export async function POST(request: Request) {
     if (unknownField) {
       return NextResponse.json({ error: `Campo no permitido: ${unknownField}.` }, { status: 400 })
     }
+    const captured = Date.parse(normalizeText(body.created_at))
+    const received = Date.now()
+    if (body.created_at != null && (!Number.isFinite(captured) || captured > received + 300000)) {
+      return NextResponse.json({ error: "Revise la fecha y hora del dispositivo." }, { status: 400 })
+    }
     const rawFindings = body.findings
     const row: Record<string, unknown> = {
       ...body,
       supervisor_id: actor.userId,
       recorded_by_user_id: actor.userId,
-      event_occurred_at: normalizeText(body.event_occurred_at) || new Date().toISOString(),
+      event_occurred_at: new Date(Number.isFinite(captured) ? captured : received).toISOString(),
     }
     delete row.findings
 
@@ -579,7 +584,7 @@ export async function POST(request: Request) {
       })
     }
 
-    return NextResponse.json({ ok: true, warning })
+    return NextResponse.json({ ok: true, warning, id: supervisionId })
   } catch {
     return NextResponse.json({ error: "Error inesperado registrando supervision." }, { status: 500 })
   }

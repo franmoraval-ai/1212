@@ -5,6 +5,7 @@ import "mapbox-gl/dist/mapbox-gl.css";
 import { Toaster } from "@/components/ui/toaster"
 import { SupabaseProvider } from "@/supabase";
 import { RegisterServiceWorker } from "@/components/pwa/register-service-worker";
+import { SupervisionSync } from "@/components/offline/supervision-sync";
 import { OfflineSync } from "@/components/offline/offline-sync";
 
 const inter = Inter({ subsets: ['latin'] });
@@ -42,6 +43,7 @@ export default function RootLayout({
         <SupabaseProvider>
           <RegisterServiceWorker />
           <OfflineSync />
+          <SupervisionSync />
           {children}
           <Toaster />
         </SupabaseProvider>

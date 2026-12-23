@@ -161,7 +161,7 @@ export function evaluateGeoRisk(current: GeoPoint | null) {
     }
 
     const next: LastPoint = { lat: current.lat, lng: current.lng, at: new Date().toISOString() };
-    window.localStorage.setItem(LAST_POINT_KEY, JSON.stringify(next));
+    try { window.localStorage.setItem(LAST_POINT_KEY, JSON.stringify(next)); } catch { /* Optional speed history. */ }
   }
 
   const riskLevel = flags.includes("gps_unrealistic_speed") || flags.includes("gps_missing")
