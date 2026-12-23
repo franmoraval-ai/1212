@@ -2,7 +2,8 @@
 import { it, expect } from "vitest"
 import { createServer } from "node:http"
 import { spawn } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync } from "node:fs"
+import { rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import ts from "typescript"
@@ -79,6 +80,6 @@ it.skipIf(!existsSync(chrome))("persists evidence through reload, aborts collisi
     server.closeAllConnections()
     server.close()
     if (browser.exitCode === null && !browser.signalCode) await new Promise(resolve => browser.once("exit", resolve))
-    rmSync(dir, {recursive:true,force:true,maxRetries:3})
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
 }, 30000)

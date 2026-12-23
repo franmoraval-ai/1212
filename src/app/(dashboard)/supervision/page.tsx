@@ -540,6 +540,7 @@ function SupervisionForm() {
         return
       }
       if (Array.isArray(parsed.photos)) setPhotos(parsed.photos)
+      if (Date.now() - storedAt.getTime() > SUPERVISION_DRAFT_TTL_MS && parsed.formData) parsed.formData.gps = null
       setGpsTime(parsed.gpsTime ?? "")
       if (parsed.formData) {
         const { checklist, checklistReasons, ...draftFormData } = parsed.formData

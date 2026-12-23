@@ -20,6 +20,7 @@ export function SupervisionSync() {
     if (!uid || owner.userId !== uid || typeof indexedDB === "undefined") return
     let stopped = false
     let running = false
+    let changed = false
     let forced = retry > 0
     const active = () => !stopped && sameOwner(owner)
     async function flush() {
@@ -62,7 +63,8 @@ export function SupervisionSync() {
       forced = false
     }
     async function tick() {
-      if (running || !active()) return
+      if (!active()) return
+      if (running) { changed = true; return }
       running = true
       try {
         if (navigator.locks) await navigator.locks.request("ho-supervision-" + uid, flush)
@@ -74,6 +76,7 @@ export function SupervisionSync() {
       } finally {
         running = false
         if (active()) setBusy(false)
+        if (changed && active()) { changed = false; void tick() }
       }
     }
     void tick()
