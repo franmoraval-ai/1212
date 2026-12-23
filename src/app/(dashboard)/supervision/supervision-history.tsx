@@ -1,10 +1,11 @@
 "use client"
 
 import { memo } from "react"
-import { Eye, FileDown, FileSpreadsheet, Loader2, MessageCircle, Trash2 } from "lucide-react"
+import { ClipboardCheck, Eye, FileDown, FileSpreadsheet, Loader2, MessageCircle, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { getSupervisionReportCode, getSupervisionStatusLabel } from "./supervision-helpers"
+import { EmptyState } from "@/components/layout/empty-state"
 
 type Report = Record<string, unknown>
 
@@ -106,26 +107,26 @@ export const SupervisionHistory = memo(function SupervisionHistory({
   return (
     <Card className="bg-[#0c0c0c] border-white/5 shadow-xl overflow-hidden">
       <CardHeader className="border-b border-white/5 px-6">
-        <CardTitle className="text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground/60">Registros Tácticos de Campo</CardTitle>
+        <CardTitle className="text-sm font-black uppercase tracking-wider text-white">Historial de revisiones</CardTitle>
       </CardHeader>
       <CardContent className="p-0">
         <div className="md:hidden p-4 space-y-3">
           {reportsLoading ? (
             <div className="py-10 text-center"><Loader2 className="w-6 h-6 animate-spin mx-auto text-primary" /></div>
           ) : reports.length > 0 ? reports.map((report) => (
-            <div key={String(report.id ?? "")} className="rounded border border-white/10 bg-black/20 p-3 space-y-2">
+            <div key={String(report.id ?? "")} className="space-y-3 rounded-xl border border-white/10 bg-white/[0.025] p-4">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[10px] font-mono text-white/60">{formatDate(report.createdAt)}</p>
                 <StatusBadge value={report.status} />
               </div>
-              <p className="text-[11px] font-black text-white uppercase italic">{String(report.officerName)}</p>
+              <p className="text-sm font-black uppercase text-white">{String(report.officerName)}</p>
               <p className="text-[10px] text-white/70 uppercase">{String(report.reviewPost)}</p>
               <p className="text-[10px] text-white/60">Arma: {String(report.weaponModel || "N/A")}</p>
               <p className="text-[9px] text-white/50 uppercase">CED: {String(report.idNumber || "—")} | TEL: {String(report.officerPhone || "—")}</p>
               {actions(report, true)}
             </div>
           )) : (
-            <div className="py-10 text-center text-[10px] font-black uppercase text-muted-foreground/30 italic">Sin registros tácticos</div>
+            <EmptyState icon={ClipboardCheck} title="Sin revisiones que coincidan" description="Ajuste la búsqueda o el estado para encontrar otro registro." />
           )}
         </div>
 
@@ -149,7 +150,7 @@ export const SupervisionHistory = memo(function SupervisionHistory({
                   <td className="px-6 py-4 text-[10px] text-white/50 font-mono">{formatDate(report.createdAt)}</td>
                   <td className="px-6 py-4">
                     <div className="flex flex-col">
-                      <span className="text-[11px] font-black text-white uppercase italic">{String(report.officerName)}</span>
+                      <span className="text-[11px] font-black text-white uppercase">{String(report.officerName)}</span>
                       <span className="text-[9px] text-primary/80 font-black uppercase">{getSupervisionReportCode(report)}</span>
                       <span className="text-[9px] text-muted-foreground font-bold uppercase">{String(report.reviewPost)}</span>
                       <span className="text-[9px] text-white/50 font-bold uppercase">CED: {String(report.idNumber || "—")} | TEL: {String(report.officerPhone || "—")}</span>
@@ -167,7 +168,7 @@ export const SupervisionHistory = memo(function SupervisionHistory({
                   </td>
                 </tr>
               )) : (
-                <tr><td colSpan={6} className="py-20 text-center text-[10px] font-black uppercase text-muted-foreground/30 italic">Sin registros tácticos</td></tr>
+                <tr><td colSpan={6}><EmptyState icon={ClipboardCheck} title="Sin revisiones que coincidan" description="Ajuste la búsqueda o el estado para encontrar otro registro." /></td></tr>
               )}
             </tbody>
           </table>
