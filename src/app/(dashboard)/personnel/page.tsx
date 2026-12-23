@@ -1517,12 +1517,13 @@ export default function PersonnelPage() {
       </Dialog>
       <div className="scanline" />
       
-      <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
+      <div className="flex flex-col md:flex-row md:items-start justify-between gap-6 border-b border-white/10 pb-6">
         <div className="space-y-1">
-          <h1 className="text-3xl md:text-4xl font-black tracking-tighter uppercase text-white italic">
+          <p className="text-[10px] font-black uppercase tracking-[0.2em] text-primary/80">Administración</p>
+          <h1 className="text-3xl md:text-4xl font-black tracking-tight text-white">
             OFICIALES Y CREDENCIALES
           </h1>
-          <p className="text-muted-foreground text-xs md:text-sm font-medium tracking-tight opacity-70">
+          <p className="text-sm leading-6 text-white/50">
             Perfiles, credenciales de relevo y base inicial. Los puestos se administran aparte.
           </p>
         </div>

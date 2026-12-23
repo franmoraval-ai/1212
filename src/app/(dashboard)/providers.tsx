@@ -50,7 +50,7 @@ export function DashboardProviders({ children }: { children: ReactNode }) {
                 <div className="hidden min-w-0 md:block">
                   <Breadcrumbs />
                 </div>
-                <div className="flex items-center gap-2 md:gap-3 shrink-0">
+                <div className="hidden items-center gap-2 md:flex md:gap-3 shrink-0">
                   <Image
                     src="/brand-logo.png"
                     alt="Los Halcones del Oriente"
