@@ -166,16 +166,20 @@ export async function GET(request: Request) {
           .order("full_name", { ascending: true })
       : Promise.resolve({ data: [], error: null })
 
+    const supervisionPromise = canCreateUsers
+      ? client
+          .from("supervisions")
+          .select("created_at,officer_name,id_number,officer_phone,operation_name,review_post")
+          .order("created_at", { ascending: false })
+          .limit(400)
+      : Promise.resolve({ data: [], error: null })
+
     const [operationsResult, supervisionResult, personnelResult, preregistrationsResult] = await Promise.all([
       client
         .from("operation_catalog")
         .select("id,operation_name,client_name,is_active")
         .order("operation_name", { ascending: true }),
-      client
-        .from("supervisions")
-        .select("created_at,officer_name,id_number,officer_phone,operation_name,review_post")
-        .order("created_at", { ascending: false })
-        .limit(400),
+      supervisionPromise,
       readPersonnelRows(client),
       preregistrationsPromise,
     ])

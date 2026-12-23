@@ -93,9 +93,9 @@ with expected_policies as (
     ('station_devices', 'station_devices_l4_write'),
     ('shift_handoffs', 'shift_handoffs_select_manager'),
     ('shift_handoffs', 'shift_handoffs_insert_manager'),
-    ('attendance_logs', 'attendance_logs_select_authenticated'),
-    ('attendance_logs', 'attendance_logs_insert_authenticated'),
-    ('attendance_logs', 'attendance_logs_update_authenticated')
+    ('attendance_logs', 'attendance_logs_select_scoped'),
+    ('attendance_logs', 'attendance_logs_insert_owner'),
+    ('attendance_logs', 'attendance_logs_update_owner')
   ) as p(table_name, policy_name)
 )
 select

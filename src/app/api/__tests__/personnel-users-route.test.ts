@@ -21,6 +21,7 @@ function createAdminStub(userRoleLevel = 1) {
   const updates: unknown[] = []
   const deletes: unknown[] = []
   const authUpdates: unknown[] = []
+  const authDeletes: unknown[] = []
   const userRows = new Map<string, { id: string; role_level: number; status: string; manager_user_id: string | null; email: string }>([
     ["user-1", { id: "user-1", role_level: userRoleLevel, status: "Activo", manager_user_id: null, email: "old@hoseguridad.com" }],
     ["manager-1", { id: "manager-1", role_level: 3, status: "Activo", manager_user_id: null, email: "manager@hoseguridad.com" }],
@@ -30,6 +31,7 @@ function createAdminStub(userRoleLevel = 1) {
     updates,
     deletes,
     authUpdates,
+    authDeletes,
     client: {
       auth: {
         admin: {
@@ -42,6 +44,10 @@ function createAdminStub(userRoleLevel = 1) {
           updateUserById(id: string, values: unknown) {
             authUpdates.push({ id, values })
             return Promise.resolve({ data: { user: { id } }, error: null })
+          },
+          deleteUser(id: string) {
+            authDeletes.push(id)
+            return Promise.resolve({ error: null })
           },
         },
       },
@@ -206,6 +212,11 @@ describe("/api/personnel/users", () => {
         value: "user-1",
       }),
     ])
+    expect(admin.authDeletes).toEqual(["user-1"])
+    expect(admin.updates).toContainEqual(expect.objectContaining({
+      table: "users",
+      values: { status: "Inactivo" },
+    }))
     expect(writeAuditEventMock).toHaveBeenCalledWith(
       admin.client,
       expect.objectContaining({ userId: "local-l4" }),

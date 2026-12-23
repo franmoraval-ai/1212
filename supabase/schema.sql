@@ -291,8 +291,9 @@ as $$
     select u.role_level
     from public.users u
     where lower(coalesce(u.email, '')) = public.app_current_email()
+      and lower(trim(coalesce(u.status, ''))) in ('active', 'activo')
     limit 1
-  ), 1);
+  ), 0);
 $$;
 
 create or replace function public.app_current_permissions()
@@ -306,6 +307,7 @@ as $$
     select u.custom_permissions
     from public.users u
     where lower(coalesce(u.email, '')) = public.app_current_email()
+      and lower(trim(coalesce(u.status, ''))) in ('active', 'activo')
     limit 1
   ), '{}'::text[]);
 $$;
@@ -322,7 +324,7 @@ as $$
     from public.users u
     where lower(coalesce(u.email, '')) = public.app_current_email()
     limit 1
-  ), 'active')));
+  ), 'inactive')));
 $$;
 
 create or replace function public.app_is_active_user()
@@ -663,12 +665,20 @@ using (
 
 drop policy if exists "Allow all for authenticated" on public.rounds;
 drop policy if exists rounds_select_authenticated on public.rounds;
+drop policy if exists rounds_select_scoped on public.rounds;
 drop policy if exists rounds_insert_director on public.rounds;
 drop policy if exists rounds_update_director on public.rounds;
 drop policy if exists rounds_delete_director on public.rounds;
-create policy rounds_select_authenticated on public.rounds
+create policy rounds_select_scoped on public.rounds
 for select to authenticated
-using (public.app_is_active_user());
+using (
+  public.app_is_active_user()
+  and (
+    public.app_is_role(4)
+    or public.app_matches_assigned_scope(name)
+    or public.app_matches_assigned_scope(post)
+  )
+);
 create policy rounds_insert_director on public.rounds
 for insert to authenticated
 with check (public.app_is_active_user() and public.app_is_role(4));
@@ -741,22 +751,62 @@ using (public.app_is_active_user() and public.app_is_role(3));
 
 drop policy if exists "Allow all for authenticated" on public.visitors;
 drop policy if exists visitors_select_authenticated on public.visitors;
+drop policy if exists visitors_select_scoped on public.visitors;
 drop policy if exists visitors_insert_supervisor on public.visitors;
 drop policy if exists visitors_update_supervisor on public.visitors;
 drop policy if exists visitors_delete_supervisor on public.visitors;
-create policy visitors_select_authenticated on public.visitors
+create policy visitors_select_scoped on public.visitors
 for select to authenticated
-using (public.app_is_active_user());
+using (
+  public.app_is_active_user()
+  and (
+    public.app_is_role(4)
+    or public.app_matches_assigned_scope(post)
+    or public.app_matches_assigned_scope(destination)
+  )
+);
 create policy visitors_insert_supervisor on public.visitors
 for insert to authenticated
-with check (public.app_is_active_user() and public.app_is_role(2));
+with check (
+  public.app_is_active_user()
+  and public.app_is_role(2)
+  and (
+    public.app_is_role(4)
+    or public.app_matches_assigned_scope(post)
+    or public.app_matches_assigned_scope(destination)
+  )
+);
 create policy visitors_update_supervisor on public.visitors
 for update to authenticated
-using (public.app_is_active_user() and public.app_is_role(2))
-with check (public.app_is_active_user() and public.app_is_role(2));
+using (
+  public.app_is_active_user()
+  and public.app_is_role(2)
+  and (
+    public.app_is_role(4)
+    or public.app_matches_assigned_scope(post)
+    or public.app_matches_assigned_scope(destination)
+  )
+)
+with check (
+  public.app_is_active_user()
+  and public.app_is_role(2)
+  and (
+    public.app_is_role(4)
+    or public.app_matches_assigned_scope(post)
+    or public.app_matches_assigned_scope(destination)
+  )
+);
 create policy visitors_delete_supervisor on public.visitors
 for delete to authenticated
-using (public.app_is_active_user() and public.app_is_role(2));
+using (
+  public.app_is_active_user()
+  and public.app_is_role(2)
+  and (
+    public.app_is_role(4)
+    or public.app_matches_assigned_scope(post)
+    or public.app_matches_assigned_scope(destination)
+  )
+);
 
 drop policy if exists "Allow all for authenticated" on public.round_reports;
 drop policy if exists round_reports_select_scoped on public.round_reports;

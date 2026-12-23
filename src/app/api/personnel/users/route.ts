@@ -304,13 +304,32 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: "Usuario no encontrado." }, { status: 404 })
     }
 
+    const authUser = await resolveAuthUserId(admin, id, normalizeEmail(current.row.email))
+    if (!authUser.id) {
+      return NextResponse.json({ error: authUser.error }, { status: 409 })
+    }
+
+    const { error: disableError } = await admin
+      .from("users")
+      .update({ status: "Inactivo" })
+      .eq("id", id)
+    if (disableError) {
+      return NextResponse.json({ error: "No se pudo desactivar el perfil antes de eliminar la cuenta." }, { status: 500 })
+    }
+
+    const { error: authDeleteError } = await admin.auth.admin.deleteUser(authUser.id)
+    if (authDeleteError) {
+      await admin.from("users").update({ status: current.row.status ?? "Activo" }).eq("id", id)
+      return NextResponse.json({ error: "No se pudo eliminar la cuenta de acceso. El perfil fue restaurado." }, { status: 500 })
+    }
+
     const { error: deleteError } = await admin
       .from("users")
       .delete()
       .eq("id", id)
 
     if (deleteError) {
-      return NextResponse.json({ error: String(deleteError.message ?? "No se pudo eliminar el usuario.") }, { status: 500 })
+      return NextResponse.json({ error: "La cuenta de acceso fue eliminada, pero el perfil local quedó inactivo y requiere conciliación." }, { status: 503 })
     }
 
     await writeAuditEvent(admin, actor, {

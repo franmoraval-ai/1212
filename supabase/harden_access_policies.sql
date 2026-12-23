@@ -197,10 +197,11 @@ begin
     execute 'alter table public.rounds enable row level security';
     execute 'drop policy if exists "Allow all for authenticated" on public.rounds';
     execute 'drop policy if exists rounds_select_authenticated on public.rounds';
+    execute 'drop policy if exists rounds_select_scoped on public.rounds';
     execute 'drop policy if exists rounds_insert_director on public.rounds';
     execute 'drop policy if exists rounds_update_director on public.rounds';
     execute 'drop policy if exists rounds_delete_director on public.rounds';
-    execute 'create policy rounds_select_authenticated on public.rounds for select to authenticated using (public.app_is_active_user())';
+    execute 'create policy rounds_select_scoped on public.rounds for select to authenticated using (public.app_is_active_user() and (public.app_is_role(4) or public.app_matches_assigned_scope(name) or public.app_matches_assigned_scope(operation_id) or public.app_matches_assigned_scope(post)))';
     execute 'create policy rounds_insert_director on public.rounds for insert to authenticated with check (public.app_is_active_user() and public.app_is_role(4))';
     execute 'create policy rounds_update_director on public.rounds for update to authenticated using (public.app_is_active_user() and public.app_is_role(4)) with check (public.app_is_active_user() and public.app_is_role(4))';
     execute 'create policy rounds_delete_director on public.rounds for delete to authenticated using (public.app_is_active_user() and public.app_is_role(4))';
@@ -289,13 +290,14 @@ begin
     execute 'alter table public.visitors enable row level security';
     execute 'drop policy if exists "Allow all for authenticated" on public.visitors';
     execute 'drop policy if exists visitors_select_authenticated on public.visitors';
+    execute 'drop policy if exists visitors_select_scoped on public.visitors';
     execute 'drop policy if exists visitors_insert_supervisor on public.visitors';
     execute 'drop policy if exists visitors_update_supervisor on public.visitors';
     execute 'drop policy if exists visitors_delete_supervisor on public.visitors';
-    execute 'create policy visitors_select_authenticated on public.visitors for select to authenticated using (public.app_is_active_user())';
-    execute 'create policy visitors_insert_supervisor on public.visitors for insert to authenticated with check (public.app_is_active_user() and public.app_is_role(2))';
-    execute 'create policy visitors_update_supervisor on public.visitors for update to authenticated using (public.app_is_active_user() and public.app_is_role(2)) with check (public.app_is_active_user() and public.app_is_role(2))';
-    execute 'create policy visitors_delete_supervisor on public.visitors for delete to authenticated using (public.app_is_active_user() and public.app_is_role(2))';
+    execute 'create policy visitors_select_scoped on public.visitors for select to authenticated using (public.app_is_active_user() and (public.app_is_role(4) or public.app_matches_assigned_scope(post) or public.app_matches_assigned_scope(destination)))';
+    execute 'create policy visitors_insert_supervisor on public.visitors for insert to authenticated with check (public.app_is_active_user() and public.app_is_role(2) and (public.app_is_role(4) or public.app_matches_assigned_scope(post) or public.app_matches_assigned_scope(destination)))';
+    execute 'create policy visitors_update_supervisor on public.visitors for update to authenticated using (public.app_is_active_user() and public.app_is_role(2) and (public.app_is_role(4) or public.app_matches_assigned_scope(post) or public.app_matches_assigned_scope(destination))) with check (public.app_is_active_user() and public.app_is_role(2) and (public.app_is_role(4) or public.app_matches_assigned_scope(post) or public.app_matches_assigned_scope(destination)))';
+    execute 'create policy visitors_delete_supervisor on public.visitors for delete to authenticated using (public.app_is_active_user() and public.app_is_role(2) and (public.app_is_role(4) or public.app_matches_assigned_scope(post) or public.app_matches_assigned_scope(destination)))';
   end if;
 
   if to_regclass('public.round_reports') is not null then
