@@ -5,4 +5,3 @@ export function validateAllowedPayloadFields(
   const unknownField = Object.keys(body).find((field) => !allowedFields.has(field))
   return unknownField ? `Campo no permitido: ${unknownField}.` : null
 }
-

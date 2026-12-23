@@ -35,4 +35,3 @@ export function StatCard({ label, value, description, icon: Icon, tone = "neutra
     </Card>
   )
 }
-
