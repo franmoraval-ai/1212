@@ -17,7 +17,7 @@ export function RegisterServiceWorker() {
     }
 
     const register = () => {
-      void navigator.serviceWorker.register("/sw.js?v=field-v1", {
+      void navigator.serviceWorker.register("/sw.js?v=field-v2", {
         updateViaCache: "none",
       });
     };

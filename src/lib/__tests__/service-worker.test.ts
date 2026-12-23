@@ -34,19 +34,19 @@ function waitableEvent() {
 
 describe("service worker cache isolation", () => {
   it("purges legacy authenticated caches on activation", async () => {
-    const worker = loadWorker({ cacheKeys: ["ho-seguridad-v10-standalone", "ho-seguridad-static-v12", "other-cache"] })
+    const worker = loadWorker({ cacheKeys: ["ho-seguridad-v10-standalone", "ho-seguridad-static-v13", "other-cache"] })
     const { event, waits } = waitableEvent()
 
     worker.listeners.get("activate")?.(event)
     await Promise.all(waits)
 
     expect(worker.caches.delete).toHaveBeenCalledWith("ho-seguridad-v10-standalone")
-    expect(worker.caches.delete).not.toHaveBeenCalledWith("ho-seguridad-static-v12")
+    expect(worker.caches.delete).not.toHaveBeenCalledWith("ho-seguridad-static-v13")
     expect(worker.caches.delete).not.toHaveBeenCalledWith("other-cache")
   })
 
   it("purges authenticated caches when CLEAR_AUTH_CACHE is received", async () => {
-    const worker = loadWorker({ cacheKeys: ["ho-seguridad-v10-standalone", "ho-seguridad-static-v12"] })
+    const worker = loadWorker({ cacheKeys: ["ho-seguridad-v10-standalone", "ho-seguridad-static-v13"] })
     const { event, waits } = waitableEvent()
 
     worker.listeners.get("message")?.({ ...event, data: { type: "CLEAR_AUTH_CACHE" } })

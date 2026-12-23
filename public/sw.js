@@ -1,4 +1,4 @@
-const STATIC_CACHE_NAME = "ho-seguridad-static-v12";
+const STATIC_CACHE_NAME = "ho-seguridad-static-v13";
 const APP_CACHE_PREFIX = "ho-seguridad-";
 const PUBLIC_STATIC_ASSETS = ["/field-v1.html", "/field-v1.js", "/field-key-v1.js", "/manifest.webmanifest", "/brand-logo.png", "/icons/icon-192.png", "/icons/icon-512.png"];
 

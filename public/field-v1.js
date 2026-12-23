@@ -110,7 +110,7 @@ el("gate").onsubmit = async event => {
     start()
     say("Los cambios se conservan al pulsar Guardar. Volvé con internet para sincronizar.")
   } catch (error) {
-    say(error.name === "OperationError" ? "Frase incorrecta o catálogo dañado." : error.message)
+    say(error.name === "OperationError" ? "Clave incorrecta o catálogo dañado." : error.message)
   } finally { el("secret").value = "" }
 }
 el("gps").onclick = () => {

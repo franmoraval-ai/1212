@@ -28,6 +28,10 @@ import { usePushNotifications } from "@/hooks/use-push-notifications"
 import { useSupabase, useUser } from "@/supabase"
 import { useToast } from "@/hooks/use-toast"
 import { mapPasswordProviderError, validateStrongPassword } from "@/lib/password-policy"
+import { getOfflineOwnerContext } from "@/lib/offline-owner"
+import { fetchInternalApi } from "@/lib/internal-api"
+import { isRestrictedMode, isClientPortalMode } from "@/lib/access-control"
+import { prepare } from "../../../public/field-key-v1.js"
 import { getDefaultDashboardRoute } from "@/lib/default-dashboard-route"
 
 interface BeforeInstallPromptEvent extends Event {
@@ -66,6 +70,11 @@ export function HeaderActions() {
   const { supabase, user } = useSupabase()
   const { toast } = useToast()
   const { user: appUser } = useUser()
+  const [deviceOpen, setDeviceOpen] = useState(false)
+  const [preparing, setPreparing] = useState(false)
+  const [availability, setAvailability] = useState("")
+  const canPrepare = !!user?.email && user.roleLevel >= 2 &&
+    !isRestrictedMode(user.customPermissions) && !isClientPortalMode(user.customPermissions)
   const [passwordDialogOpen, setPasswordDialogOpen] = useState(false)
   const [newPassword, setNewPassword] = useState("")
   const [confirmPassword, setConfirmPassword] = useState("")
@@ -156,7 +165,10 @@ export function HeaderActions() {
       const result = await response.json().catch(() => null)
       if (!response.ok) throw new Error(String(result?.error ?? "No se pudo actualizar la clave."))
 
-      toast({ title: "Clave actualizada", description: "Su clave fue cambiada correctamente." })
+      try { localStorage.removeItem("ho_field_v1") } catch { /* Storage unavailable */ }
+      toast({ title: "Clave actualizada", description: canPrepare
+        ? "Para usar la nueva clave sin señal, volvé a configurar el dispositivo."
+        : "Su clave fue cambiada correctamente." })
       setPasswordDialogOpen(false)
       setNewPassword("")
       setConfirmPassword("")
@@ -398,6 +410,15 @@ export function HeaderActions() {
               Notificaciones bloqueadas
             </DropdownMenuItem>
           )}
+          {canPrepare && (
+            <DropdownMenuItem
+              onSelect={() => { setAvailability(""); setDeviceOpen(true) }}
+              className="flex items-center gap-2 cursor-pointer focus:bg-white/10 focus:text-white text-[11px] font-bold uppercase"
+            >
+              <Settings className="w-4 h-4" />
+              Configurar dispositivo
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem
             onSelect={(event) => {
               event.preventDefault()
@@ -417,6 +438,65 @@ export function HeaderActions() {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+
+      {canPrepare && <Dialog open={deviceOpen} onOpenChange={setDeviceOpen}>
+        <DialogContent className="bg-[#0c0c0c] border-white/10 text-white sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Configurar dispositivo</DialogTitle>
+            <DialogDescription className="text-white/70">
+              Con internet, activá la supervisión sin señal por 24 horas en tu teléfono personal.
+              Usá la misma clave con la que entrás a la app. Si cambiás la clave, renová el acceso.
+            </DialogDescription>
+          </DialogHeader>
+          <form className="grid gap-3" onSubmit={async event => {
+            event.preventDefault()
+            if (preparing) return
+            const form = event.currentTarget
+            const secret = String(new FormData(form).get("password") ?? "")
+            form.reset()
+            const owner = getOfflineOwnerContext()
+            setPreparing(true)
+            setAvailability("Preparando el acceso…")
+            try {
+              const cache = await caches.open("ho-seguridad-static-v13")
+              for (const asset of ["/field-v1.html", "/field-v1.js", "/field-key-v1.js"]) {
+                if (!(await cache.match(asset)) || !navigator.serviceWorker.controller) throw Error("Actualizá la página con internet y volvé a intentar.")
+              }
+              const response = await fetchInternalApi(supabase, "/api/supervision/context?includeReports=0&includeOperationCatalog=1&includeWeaponsCatalog=0&includeOfficerDirectory=1",
+                { cache: "no-store", supervisionOwner: owner })
+              if (!response.ok || !canPrepare || user?.uid !== owner.userId) throw Error("Verificá tu sesión y conexión.")
+              const { operationCatalog, officerDirectory } = await response.json()
+              if (!operationCatalog?.length || !Array.isArray(officerDirectory)) throw Error("Catálogo no disponible.")
+              const verification = await fetch("/api/auth/login", {
+                method: "POST",
+                credentials: "omit",
+                cache: "no-store",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ email: user?.email, password: secret, verifyOnly: true }),
+              })
+              if (verification.status === 429) throw Error("Demasiados intentos. Esperá unos minutos.")
+              if (!verification.ok) throw Error(verification.status >= 500
+                ? "No se pudo validar la clave. Intentá de nuevo."
+                : "Verificá tu clave de ingreso.")
+              if ((await verification.json()).verifiedUserId !== owner.userId) throw Error("Verificá tu sesión.")
+              const until = await prepare(owner, secret, { operationCatalog, officerDirectory })
+              form.reset()
+              setAvailability("Listo para abrir sin señal hasta " + new Date(until).toLocaleString("es-CR"))
+            } catch (error) {
+              setAvailability(error instanceof Error && !(error instanceof TypeError)
+                ? error.message : "Revisá tu conexión e intentá de nuevo.")
+            } finally {
+              setPreparing(false)
+            }
+          }}>
+            <input hidden readOnly autoComplete="username" value={user?.email ?? ""} />
+            <Label htmlFor="device-password">Clave de ingreso</Label>
+            <Input id="device-password" name="password" type="password" autoComplete="current-password" required disabled={preparing} />
+            <Button type="submit" disabled={preparing}>Activar acceso sin señal</Button>
+            <p className="text-sm text-amber-300" role="status">{availability}</p>
+          </form>
+        </DialogContent>
+      </Dialog>}
 
       <Dialog open={passwordDialogOpen} onOpenChange={setPasswordDialogOpen}>
         <DialogContent className="bg-[#0c0c0c] border-white/10 text-white sm:max-w-md">
