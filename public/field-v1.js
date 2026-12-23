@@ -25,6 +25,11 @@ window.addEventListener("storage", event => {
   if (!event.key || ["ho_offline_owner_context_v1","ho_field_v1"].includes(event.key)) lock()
 })
 window.addEventListener("pagehide", lock)
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && catalog) {
+    try { checkAccess(catalog) } catch { lock() }
+  }
+})
 el("lock").onclick = () => { if (confirm("Se perderán los cambios sin guardar. ¿Salir?")) lock() }
 el("online").onclick = event => {
   if (catalog && !confirm("Guardá primero la revisión. ¿Salir de esta pantalla?")) event.preventDefault()
@@ -149,7 +154,15 @@ el("photos").onchange = async event => {
         const scale = Math.min(1, 1400 / Math.max(image.width,image.height))
         canvas.width = Math.round(image.width * scale)
         canvas.height = Math.round(image.height * scale)
-        canvas.getContext("2d").drawImage(image,0,0,canvas.width,canvas.height)
+        const ctx = canvas.getContext("2d")
+        ctx.drawImage(image,0,0,canvas.width,canvas.height)
+        const size = Math.max(12, Math.round(canvas.width / 50))
+        ctx.font = size + "px sans-serif"
+        ctx.fillStyle = "rgba(0,0,0,.65)"
+        ctx.fillRect(0,canvas.height - size * 3,canvas.width,size * 3)
+        ctx.fillStyle = "white"
+        ctx.fillText("HO Seguridad · " + new Date().toLocaleString(), 6, canvas.height - size * 1.8, canvas.width - 12)
+        ctx.fillText(gps ? gps.lat.toFixed(6) + ", " + gps.lng.toFixed(6) : "Sin GPS al adjuntar", 6, canvas.height - size * .5, canvas.width - 12)
         pictures.push(canvas.toDataURL("image/jpeg",0.72))
         previews()
       } finally { image.close() }

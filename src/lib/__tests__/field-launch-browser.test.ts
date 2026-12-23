@@ -19,10 +19,10 @@ it.skipIf(!existsSync(chrome))("opens a protected offline supervision after fail
     }).outputText)
   }
   let done!: (message: string) => void
-  const result = new Promise<string>(resolve => { done = resolve })
+  let disconnected = false
   const server = createServer((req, res) => {
     const url = req.url ?? ""
-    if (url === "/supervision") {
+    if (url === "/supervision" || (disconnected && ["/field-v1.js", "/field-v1.html", "/field-key-v1.js"].includes(url))) {
       req.socket.destroy()
     } else if (["/sw.js", "/field-v1.html", "/field-v1.js", "/field-key-v1.js"].includes(url)) {
       res.setHeader("Content-Type", url.endsWith(".js") ? "text/javascript" : "text/html")
@@ -45,13 +45,17 @@ it.skipIf(!existsSync(chrome))("opens a protected offline supervision after fail
           throw Error("Timeout: "+fn.toString())
         }
         try {
-          const owner = setOfflineOwner("A")
+          const owner = !location.search ? setOfflineOwner("A") : JSON.parse(localStorage.getItem("ho_offline_owner_context_v1"))
           const secret = "local-browser-test"
+          if (!location.search) {
           await prepare(owner,secret,{operationCatalog:[{id:"one",operationName:"Op",clientName:"Post"}],officerDirectory:[]})
           check(!await unlock("wrong").catch(()=>null),"wrong secret")
           await navigator.serviceWorker.register("/sw.js")
           await navigator.serviceWorker.ready
           await wait(()=>navigator.serviceWorker.controller)
+          await fetch("/result?prepared")
+          } else {
+          check(navigator.serviceWorker.controller, "worker missing after restart")
           const frame = document.createElement("iframe")
           frame.src="/supervision"
           document.body.append(frame)
@@ -74,6 +78,7 @@ it.skipIf(!existsSync(chrome))("opens a protected offline supervision after fail
           check(!(await pendingEntries(b)).length,"queue isolation")
           await wait(()=>field("review")?.hidden)
           await fetch("/result?ok")
+          }
         } catch (error) { await fetch("/result?" + encodeURIComponent(String(error))) }
       </script>`)
     }
@@ -82,17 +87,27 @@ it.skipIf(!existsSync(chrome))("opens a protected offline supervision after fail
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
   const address = server.address()
   if (!address || typeof address === "string") throw Error("Missing HTTP port")
+  const port = address.port
+  async function launch(suffix: string) {
+  const result = new Promise<string>(resolve => { done = resolve })
   const browser = spawn(chrome, ["--headless", "--disable-gpu", "--no-first-run", "--user-data-dir=" + dir,
-    "http://127.0.0.1:" + address.port], {stdio:"ignore"})
+    "http://127.0.0.1:" + port + suffix], {stdio:"ignore"})
   browser.on("exit", code => done("Chrome exited " + code))
   const timer = setTimeout(() => done("Chrome timed out"), 20000)
-  try { expect(await result).toBe("ok") }
+  try { return await result }
   finally {
     clearTimeout(timer)
     browser.kill()
+    if (browser.exitCode === null && !browser.signalCode) await new Promise(resolve => browser.once("exit", resolve))
+  }
+  }
+  try {
+    expect(await launch("/")).toBe("prepared")
+    disconnected = true
+    expect(await launch("/?restart")).toBe("ok")
+  } finally {
     server.closeAllConnections()
     server.close()
-    if (browser.exitCode === null && !browser.signalCode) await new Promise(resolve => browser.once("exit", resolve))
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
-}, 30000)
+}, 50000)
