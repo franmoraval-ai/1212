@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { isAuthTimeoutError, withAuthTimeout } from "@/lib/auth-route-timeout"
 import { createClient as createSessionClient } from "@/lib/supabase-server"
 import { getAdminClient } from "@/lib/server-auth"
-import { buildAuthRateLimitKey, consumeAuthRateLimit, readAuthRateLimitConfig } from "@/lib/auth-rate-limit"
+import { consumeAuthRateLimit, readAuthRateLimitConfig } from "@/lib/auth-rate-limit"
 import { logSecurityEvent } from "@/lib/security-telemetry"
 import { validateStrongPassword } from "@/lib/password-policy"
 
@@ -48,13 +48,14 @@ export async function POST(request: Request) {
     })
 
     if (rateLimitConfig.enabled) {
-      const rateLimit = consumeAuthRateLimit({
-        key: buildAuthRateLimitKey(request, "auth-update-password"),
+      const rateLimit = await consumeAuthRateLimit({
+        request, scope: "auth-update-password", mode: "global",
         limit: rateLimitConfig.limit,
         windowMs: rateLimitConfig.windowMs,
       })
 
       if (!rateLimit.ok) {
+        if (rateLimit.unavailable) return NextResponse.json({ error: "El control de seguridad no está disponible. Intente nuevamente." }, { status: 503 })
         logSecurityEvent(request, {
           event: "auth.update_password.rate_limited",
           severity: "warn",
@@ -92,6 +93,14 @@ export async function POST(request: Request) {
         tags: ["auth", "update-password", "unauthenticated"],
       })
       return NextResponse.json({ error: authError ?? "No autenticado." }, { status })
+    }
+
+    if (rateLimitConfig.enabled) {
+      const identityLimit = await consumeAuthRateLimit({ request, scope: "auth-update-password", identity: userId, mode: "identity", limit: rateLimitConfig.limit, windowMs: rateLimitConfig.windowMs })
+      if (!identityLimit.ok) {
+        if (identityLimit.unavailable) return NextResponse.json({ error: "El control de seguridad no está disponible. Intente nuevamente." }, { status: 503 })
+        return NextResponse.json({ error: "Demasiadas solicitudes. Espere e intente nuevamente." }, { status: 429, headers: { "Retry-After": String(identityLimit.retryAfterSec) } })
+      }
     }
 
     const { admin, error: adminError } = getAdminClient()

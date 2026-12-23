@@ -89,6 +89,7 @@ export default function IncidentsPage() {
   const { supabase, user } = useSupabase()
   const { user: appUser, isUserLoading } = useUser()
   const canManageIncidents = Number(appUser?.roleLevel ?? 1) >= 2
+  const isL4 = Number(appUser?.roleLevel ?? 1) >= 4
   const { incidents, assignees, isLoading: loading, reload } = useIncidentsData()
 
   const mutateIncident = async (method: "POST" | "PATCH" | "DELETE", body: Record<string, unknown>) => {
@@ -296,7 +297,7 @@ export default function IncidentsPage() {
   }
 
   const handleExportExcel = async () => {
-    const { exportToExcel } = await import("@/lib/export-utils")
+    const { exportToExcel } = await import("@/lib/excel-export-utils")
     const rows = filteredIncidents.map((i) => ({
       fecha: formatIncidentDate(i.time ?? i.createdAt),
       tipo: i.incidentType || "—",
@@ -329,7 +330,7 @@ export default function IncidentsPage() {
   }
 
   const handleExportPdf = async () => {
-    const { exportToPdf } = await import("@/lib/export-utils")
+    const { exportToPdf } = await import("@/lib/pdf-export-utils")
     const rows = filteredIncidents.map((i) => [
       formatIncidentDate(i.time ?? i.createdAt),
       String(i.incidentType ?? "—").slice(0, 20),
@@ -653,7 +654,7 @@ export default function IncidentsPage() {
                           variant="ghost" 
                           size="icon" 
                           className="h-8 w-8 text-destructive/50 hover:text-destructive"
-                          disabled={!canManageIncidents || incident.status === "Cerrado"}
+                          disabled={!canManageIncidents || (!isL4 && incident.status === "Cerrado")}
                           onClick={() => setDeleteId(incident.id)}
                         >
                           <Trash2 className="w-4 h-4" />

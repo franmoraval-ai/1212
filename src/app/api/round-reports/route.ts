@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server"
 import { getAuthenticatedActor, isDirector } from "@/lib/server-auth"
+import { resolveStationReference } from "@/lib/stations"
+import { isOfficerAuthorizedForStation } from "@/lib/station-officer-authorizations"
+import { isStationProfilesSchemaMissing, loadStationProfileForStation } from "@/lib/station-profiles"
+import { validateStationDevice } from "@/lib/station-devices"
+import { loadActiveStationShift } from "@/lib/active-station-shift"
 
 const ROUND_REPORT_COMPAT_COLUMNS = ["supervisor_name", "supervisor_id"] as const
 
@@ -35,6 +40,53 @@ export async function POST(request: Request) {
 
     if (!normalizeText(row.round_name) || !normalizeText(row.post_name)) {
       return NextResponse.json({ error: "Nombre de ronda y puesto son obligatorios." }, { status: 400 })
+    }
+
+    if (Number(actor.roleLevel ?? 0) <= 1) {
+      const requestedAttendanceLogId = normalizeText(row.attendance_log_id)
+      const station = resolveStationReference({ assigned: actor.assigned, stationLabel: row.post_name })
+      const authorization = await isOfficerAuthorizedForStation(admin, actor.userId, station)
+      if (!authorization.ok) {
+        return NextResponse.json({ error: "No se pudo validar el puesto para guardar la boleta." }, { status: authorization.source === "schema-missing" ? 503 : 500 })
+      }
+      if (!authorization.isAuthorized) {
+        return NextResponse.json({ error: "La boleta no pertenece a un puesto autorizado para este dispositivo." }, { status: 403 })
+      }
+
+      const stationProfile = await loadStationProfileForStation(admin, station)
+      if (!stationProfile.ok) {
+        const schemaMissing = isStationProfilesSchemaMissing(String(stationProfile.error ?? ""))
+        return NextResponse.json({ error: schemaMissing ? "Aplique la migración de puestos L1 antes de guardar boletas." : "No se pudo validar el puesto de la boleta." }, { status: schemaMissing ? 503 : 500 })
+      }
+      if (!stationProfile.record?.isEnabled || !stationProfile.record.catalogIsActive) {
+        return NextResponse.json({ error: "El puesto no está habilitado para guardar boletas L1." }, { status: 403 })
+      }
+
+      const deviceValidation = await validateStationDevice(admin, request, stationProfile.record.operationCatalogId)
+      if (!deviceValidation.ok || !deviceValidation.device) {
+        return NextResponse.json({ error: deviceValidation.error }, { status: deviceValidation.status })
+      }
+
+      const activeShiftResult = await loadActiveStationShift(admin, station)
+      if (activeShiftResult.error) return NextResponse.json({ error: "No se pudo validar el turno activo de la boleta." }, { status: 500 })
+      if (!activeShiftResult.shift?.officerUserId) {
+        return NextResponse.json({ error: "No hay un oficial en turno para guardar la boleta." }, { status: 409 })
+      }
+      if (!requestedAttendanceLogId) {
+        return NextResponse.json({ error: "Falta identificar el turno activo de la boleta." }, { status: 400 })
+      }
+      if (requestedAttendanceLogId && requestedAttendanceLogId !== activeShiftResult.shift.id) {
+        return NextResponse.json({ error: "El turno activo cambió antes de guardar la boleta. El registro pertenece al turno anterior." }, { status: 409 })
+      }
+      if (activeShiftResult.shift.stationDeviceId !== deviceValidation.device.id) {
+        return NextResponse.json({ error: "El turno activo pertenece a otro dispositivo." }, { status: 403 })
+      }
+
+      row.officer_id = activeShiftResult.shift.officerUserId
+      row.officer_name = activeShiftResult.shift.officerName
+      row.attendance_log_id = activeShiftResult.shift.id
+      row.station_device_id = deviceValidation.device.id
+      row.device_user_id = actor.uid
     }
 
     let { error: insertError } = await admin.from("round_reports").insert(row)

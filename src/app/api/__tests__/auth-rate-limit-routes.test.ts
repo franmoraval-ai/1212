@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+const { rpc, getUser, updateUserById } = vi.hoisted(() => ({ rpc: vi.fn(), getUser: vi.fn(), updateUserById: vi.fn() }))
+vi.mock("@/lib/server-auth", () => ({ getAdminClient: () => ({ admin: { rpc, auth: { getUser, admin: { updateUserById } } } }) }))
+vi.mock("@/lib/supabase-server", () => ({ createClient: async () => ({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: null }) } }) }))
 import { POST as loginPost } from "@/app/api/auth/login/route"
 import { POST as recoverPost } from "@/app/api/auth/recover/route"
 import { POST as signupPost } from "@/app/api/auth/signup/route"
@@ -55,14 +58,21 @@ describe("auth routes rate-limit contract", () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "")
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "")
     vi.stubEnv("PUBLIC_SIGNUP_ENABLED", "true")
-    globalThis.__hoAuthRateLimitStore = undefined
+    vi.stubEnv("AUTH_RATE_LIMIT_HMAC_SECRET", "test-only-hmac-secret-with-at-least-32-chars")
+    const counts = new Map<string, number>()
+    rpc.mockImplementation(async (_name: string, args: { p_bucket_key: string; p_limit: number }) => {
+      const count = (counts.get(args.p_bucket_key) ?? 0) + 1
+      counts.set(args.p_bucket_key, count)
+      return { data: [{ allowed: count <= args.p_limit, retry_after_seconds: 60 }], error: null }
+    })
+    getUser.mockResolvedValue({ data: { user: { id: "rate-user-a" } }, error: null })
+    updateUserById.mockResolvedValue({ error: null })
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
     vi.useRealTimers()
     vi.unstubAllEnvs()
-    globalThis.__hoAuthRateLimitStore = undefined
   })
 
   it("returns 429 with Retry-After for login route when limit is exhausted", async () => {
@@ -139,8 +149,10 @@ describe("auth routes rate-limit contract", () => {
 
   it("returns 429 with Retry-After for update-password route when limit is exhausted", async () => {
     const response = await exhaustWindow(updatePasswordPost, 8, () =>
-      createJsonRequest("http://localhost/api/auth/update-password", {
-        password: "123",
+      new Request("http://localhost/api/auth/update-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer test-token" },
+        body: JSON.stringify({ password: "Temporal123!A" }),
       }),
     )
 
@@ -149,5 +161,45 @@ describe("auth routes rate-limit contract", () => {
     expect(response.status).toBe(429)
     expect(body).toMatchObject({ error: "Demasiadas solicitudes. Espere e intente nuevamente." })
     expect(Number(response.headers.get("Retry-After"))).toBeGreaterThanOrEqual(1)
+  })
+
+  it("returns 503 without updating a password when the identity RPC fails", async () => {
+    let calls = 0
+    rpc.mockImplementation(async () => ({ data: calls++ === 0 ? [{ allowed: true, retry_after_seconds: 60 }] : null, error: calls > 1 ? { message: "db unavailable" } : null }))
+    const response = await updatePasswordPost(new Request("http://localhost/api/auth/update-password", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer token-a" }, body: JSON.stringify({ password: "Temporal123!A" }) }))
+    expect(response.status).toBe(503)
+    expect(await response.text()).not.toMatch(/token-a|@|secret/i)
+    expect(updateUserById).not.toHaveBeenCalled()
+  })
+
+  it("does not update a password when bearer authentication fails", async () => {
+    getUser.mockResolvedValueOnce({ data: { user: null }, error: { message: "invalid" } })
+    const response = await updatePasswordPost(new Request("http://localhost/api/auth/update-password", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer invalid" }, body: JSON.stringify({ password: "Temporal123!A", userId: "forged" }) }))
+    expect(response.status).toBe(401)
+    expect(await response.text()).not.toMatch(/forged|invalid/i)
+    expect(updateUserById).not.toHaveBeenCalled()
+  })
+
+  it("isolates authenticated A and B behind the same IP", async () => {
+    const keys: string[] = []
+    rpc.mockImplementation(async (_: string, args: { p_bucket_key: string }) => {
+      keys.push(args.p_bucket_key)
+      return { data: [{ allowed: keys.length !== 2, retry_after_seconds: 30 }], error: null }
+    })
+    getUser.mockResolvedValueOnce({ data: { user: { id: "user-a" } }, error: null }).mockResolvedValueOnce({ data: { user: { id: "user-b" } }, error: null })
+    const makeRequest = (token: string) => new Request("http://localhost/api/auth/update-password", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "x-forwarded-for": "203.0.113.77" }, body: JSON.stringify({ password: "Temporal123!A", userId: "forged" }) })
+    expect((await updatePasswordPost(makeRequest("a"))).status).toBe(429)
+    expect((await updatePasswordPost(makeRequest("b"))).status).toBe(200)
+    expect(keys[0]).toBe(keys[2])
+    expect(keys[1]).not.toBe(keys[3])
+    expect(updateUserById).toHaveBeenCalledWith("user-b", expect.anything())
+  })
+
+  it("consumes the global bucket exactly once per authenticated request", async () => {
+    const keys: string[] = []
+    rpc.mockImplementation(async (_: string, args: { p_bucket_key: string }) => { keys.push(args.p_bucket_key); return { data: [{ allowed: true, retry_after_seconds: 60 }], error: null } })
+    await updatePasswordPost(new Request("http://localhost/api/auth/update-password", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer t" }, body: JSON.stringify({ password: "Temporal123!A" }) }))
+    expect(keys).toHaveLength(2)
+    expect(keys[0]).not.toBe(keys[1])
   })
 })

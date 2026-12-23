@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchInternalApi } from "@/lib/internal-api";
+import { getOfflineOwnerContext, getVerifiedOfflineOwner, quarantineLegacyOfflineRecords } from "@/lib/offline-owner";
 
 const STORAGE_KEY = "ho_offline_mutation_queue_v1";
 const DROPPED_STORAGE_KEY = "ho_offline_mutation_dead_letter_v1";
@@ -15,6 +16,7 @@ type Primitive = string | number | boolean | null;
 
 export interface OfflineMutation {
   id: string;
+  ownerId?: string;
   table: string;
   action: MutationAction;
   payload?: Record<string, unknown> | Record<string, unknown>[];
@@ -61,7 +63,7 @@ function isBrowser() {
   return typeof window !== "undefined";
 }
 
-function readQueue(): OfflineMutation[] {
+function readAllQueue(): OfflineMutation[] {
   if (!isBrowser()) return [];
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -73,13 +75,23 @@ function readQueue(): OfflineMutation[] {
   }
 }
 
-function saveQueue(queue: OfflineMutation[]) {
+function readQueue(ownerId = getOfflineOwnerContext().userId): OfflineMutation[] {
+  const all = readAllQueue();
+  const legacy = all.filter((item) => !item.ownerId);
+  if (legacy.length && quarantineLegacyOfflineRecords(STORAGE_KEY, legacy)) {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(all.filter((item) => item.ownerId)));
+  }
+  return ownerId ? all.filter((item) => item.ownerId === ownerId) : [];
+}
+
+function saveQueue(ownerId: string, queue: OfflineMutation[], processedIds?: Set<string>) {
   if (!isBrowser()) return;
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(queue));
+  const preserved = readAllQueue().filter((item) => item.ownerId !== ownerId || (processedIds !== undefined && !processedIds.has(item.id)));
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify([...preserved, ...queue]));
   window.dispatchEvent(new CustomEvent(OFFLINE_MUTATIONS_CHANGED_EVENT));
 }
 
-function readDroppedQueue(): DroppedOfflineMutation[] {
+function readAllDroppedQueue(): DroppedOfflineMutation[] {
   if (!isBrowser()) return [];
   try {
     const raw = window.localStorage.getItem(DROPPED_STORAGE_KEY);
@@ -91,21 +103,32 @@ function readDroppedQueue(): DroppedOfflineMutation[] {
   }
 }
 
-function saveDroppedQueue(queue: DroppedOfflineMutation[]) {
+function readDroppedQueue(ownerId = getOfflineOwnerContext().userId) {
+  const all = readAllDroppedQueue();
+  const legacy = all.filter((item) => !item.ownerId);
+  if (legacy.length && quarantineLegacyOfflineRecords(DROPPED_STORAGE_KEY, legacy)) {
+    window.localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify(all.filter((item) => item.ownerId)));
+  }
+  return ownerId ? all.filter((item) => item.ownerId === ownerId) : [];
+}
+
+function saveDroppedQueue(ownerId: string, queue: DroppedOfflineMutation[]) {
   if (!isBrowser()) return;
-  window.localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify(queue.slice(0, 200)));
+  const preserved = readAllDroppedQueue().filter((item) => item.ownerId !== ownerId);
+  window.localStorage.setItem(DROPPED_STORAGE_KEY, JSON.stringify([...preserved, ...queue.slice(0, 200)]));
   window.dispatchEvent(new CustomEvent(OFFLINE_MUTATIONS_CHANGED_EVENT));
 }
 
 function quarantineDroppedMutation(item: OfflineMutation, reason: string) {
-  const queue = readDroppedQueue();
+  if (!item.ownerId) return;
+  const queue = readDroppedQueue(item.ownerId);
   queue.unshift({
     ...item,
     droppedAt: new Date().toISOString(),
     dropReason: reason,
     lastError: reason,
   });
-  saveDroppedQueue(queue);
+  saveDroppedQueue(item.ownerId, queue);
 }
 
 export function getOfflineQueueSize() {
@@ -132,11 +155,13 @@ export function getDroppedOfflineQueueItems() {
 export function removeDroppedOfflineQueueItem(id: string) {
   const itemId = String(id).trim();
   if (!itemId) return;
-  saveDroppedQueue(readDroppedQueue().filter((item) => item.id !== itemId));
+  const ownerId = getOfflineOwnerContext().userId;
+  if (ownerId) saveDroppedQueue(ownerId, readDroppedQueue(ownerId).filter((item) => item.id !== itemId));
 }
 
 export function clearDroppedOfflineQueue() {
-  saveDroppedQueue([]);
+  const ownerId = getOfflineOwnerContext().userId;
+  if (ownerId) saveDroppedQueue(ownerId, []);
 }
 
 function isConnectivityError(message: string) {
@@ -279,15 +304,15 @@ function isRecentDuplicateMutation(item: OfflineMutation, request: MutationReque
   return buildMutationFingerprint(item) === buildMutationFingerprint(request);
 }
 
-function queueMutation(request: MutationRequest, error?: string): OfflineMutation | null {
-  const queue = readQueue();
+function queueMutation(request: MutationRequest, ownerId: string, error?: string): OfflineMutation | null {
+  const queue = readQueue(ownerId);
   const nowMs = Date.now();
 
   const existing = queue.find((item) => isRecentDuplicateMutation(item, request, nowMs));
   if (existing) {
     existing.lastError = error ?? existing.lastError;
     try {
-      saveQueue(queue);
+      saveQueue(ownerId, queue);
     } catch {
       return null;
     }
@@ -296,6 +321,7 @@ function queueMutation(request: MutationRequest, error?: string): OfflineMutatio
 
   const item: OfflineMutation = {
     id: `${nowMs}-${Math.random().toString(36).slice(2, 10)}`,
+    ownerId,
     table: request.table,
     action: request.action,
     payload: request.payload,
@@ -312,7 +338,7 @@ function queueMutation(request: MutationRequest, error?: string): OfflineMutatio
     queue.push(item);
   }
   try {
-    saveQueue(queue);
+    saveQueue(ownerId, queue);
   } catch {
     return null;
   }
@@ -399,7 +425,9 @@ export async function runMutationWithOffline(
   }
 
   if (!online || request.forceQueue) {
-    const queued = queueMutation(request, request.queueError || (!online ? "offline" : "forced-queue"));
+    const owner = await getVerifiedOfflineOwner(supabase);
+    if (!owner) return { ok: false, queued: false, error: "No hay una sesión autenticada disponible para guardar esta operación offline." };
+    const queued = queueMutation(request, owner.userId!, request.queueError || (!online ? "offline" : "forced-queue"));
     if (!queued) {
       return {
         ok: false,
@@ -415,7 +443,9 @@ export async function runMutationWithOffline(
 
   const message = getErrorMessage(error);
   if (isConnectivityError(message) || isRetryableMutationError(message)) {
-    const queued = queueMutation(request, message);
+    const owner = await getVerifiedOfflineOwner(supabase);
+    if (!owner) return { ok: false, queued: false, error: "La sesión cambió antes de poder guardar la operación offline." };
+    const queued = queueMutation(request, owner.userId!, message);
     if (!queued) {
       return {
         ok: false,
@@ -430,7 +460,9 @@ export async function runMutationWithOffline(
 }
 
 export async function flushOfflineMutations(supabase: SupabaseClient) {
-  const queue = readQueue();
+  const owner = await getVerifiedOfflineOwner(supabase);
+  if (!owner) return { synced: 0, failed: 0, pending: 0, dropped: 0 };
+  const queue = readQueue(owner.userId);
   if (!queue.length) return { synced: 0, failed: 0, pending: 0, dropped: 0 };
 
   let synced = 0;
@@ -445,6 +477,10 @@ export async function flushOfflineMutations(supabase: SupabaseClient) {
   });
 
   for (const item of prioritizedQueue) {
+    const currentOwner = await getVerifiedOfflineOwner(supabase);
+    if (!currentOwner || currentOwner.userId !== owner.userId || currentOwner.generation !== owner.generation) {
+      return { synced, failed, pending: readQueue(owner.userId).length, dropped };
+    }
     const error = await executeOnlineWithCompatibility(supabase, {
       table: item.table,
       action: item.action,
@@ -489,6 +525,6 @@ export async function flushOfflineMutations(supabase: SupabaseClient) {
     failed += 1;
   }
 
-  saveQueue(pending);
+  saveQueue(owner.userId!, pending, new Set(queue.map((item) => item.id)));
   return { synced, failed, pending: pending.length, dropped };
 }

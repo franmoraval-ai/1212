@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }))
+vi.mock("@/lib/server-auth", () => ({ getAdminClient: () => ({ admin: { rpc } }) }))
 import { POST as loginPost } from "@/app/api/auth/login/route"
 
 declare global {
@@ -42,14 +44,14 @@ describe("/api/auth/login telemetry", () => {
   beforeEach(() => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://supabase.example.test")
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "anon-key")
-    globalThis.__hoAuthRateLimitStore = undefined
+    vi.stubEnv("AUTH_RATE_LIMIT_HMAC_SECRET", "test-only-hmac-secret-with-at-least-32-chars")
+    rpc.mockResolvedValue({ data: [{ allowed: true, retry_after_seconds: 60 }], error: null })
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
     vi.unstubAllGlobals()
-    globalThis.__hoAuthRateLimitStore = undefined
   })
 
   it("emits warn telemetry when provider rejects login with 4xx", async () => {
@@ -78,6 +80,26 @@ describe("/api/auth/login telemetry", () => {
       metadata: { status: 401, emailDomain: "hoseguridad.com" },
     })
     expect(findSecurityEvent(errorSpy.mock.calls, "auth.login.provider_rejected")).toBeNull()
+  })
+
+  it("allows an existing account to authenticate with a corporate email domain", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      access_token: "access-token",
+      refresh_token: "refresh-token",
+      user: { id: "external-client-user" },
+    }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const response = await loginPost(createLoginRequest("contacto@cliente.example"))
+
+    expect(response.status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://supabase.example.test/auth/v1/token?grant_type=password",
+      expect.objectContaining({ method: "POST" })
+    )
   })
 
   it("emits error telemetry when provider rejects login with 5xx", async () => {

@@ -1,92 +1,46 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { buildAuthRateLimitKey, consumeAuthRateLimit, getClientIp } from "@/lib/auth-rate-limit"
 
-declare global {
-  var __hoAuthRateLimitStore: Map<string, { count: number; resetAt: number }> | undefined
-}
+const rpc = vi.fn()
+vi.mock("@/lib/server-auth", () => ({ getAdminClient: () => ({ admin: { rpc } }) }))
 
-describe("auth rate limit", () => {
+import { buildAuthRateLimitKey, consumeAuthRateLimit, getTrustedVercelIp } from "@/lib/auth-rate-limit"
+
+const request = () => new Request("https://hoseguridad.com/api/auth/login", { headers: { "x-forwarded-for": "203.0.113.10" } })
+
+describe("auth rate limit RPC", () => {
   beforeEach(() => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date("2026-05-05T00:00:00.000Z"))
-    globalThis.__hoAuthRateLimitStore = undefined
+    vi.stubEnv("AUTH_RATE_LIMIT_HMAC_SECRET", "test-only-hmac-secret-with-at-least-32-chars")
+    rpc.mockResolvedValue({ data: [{ allowed: true, retry_after_seconds: 60 }], error: null })
+  })
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
+
+  it("allows an RPC-approved identity without persisting its plaintext", async () => {
+    const result = await consumeAuthRateLimit({ request: request(), scope: "auth-login", identity: "Officer@Example.test", limit: 2, windowMs: 60_000 })
+    expect(result).toMatchObject({ ok: true, retryAfterSec: 60 })
+    expect(rpc).toHaveBeenCalledWith("consume_auth_rate_limit", expect.objectContaining({ p_bucket_key: expect.stringMatching(/^[a-f0-9]{64}$/) }))
+    expect(JSON.stringify(rpc.mock.calls)).not.toContain("Officer@Example.test")
   })
 
-  afterEach(() => {
-    vi.useRealTimers()
-    globalThis.__hoAuthRateLimitStore = undefined
+  it("returns the RPC block and Retry-After", async () => {
+    rpc.mockResolvedValue({ data: [{ allowed: false, retry_after_seconds: 17 }], error: null })
+    await expect(consumeAuthRateLimit({ request: request(), scope: "auth-login", identity: "a", limit: 2, windowMs: 60_000 })).resolves.toMatchObject({ ok: false, retryAfterSec: 17 })
   })
 
-  it("extracts client ip with expected header priority", () => {
-    const forwarded = new Request("http://localhost", {
-      headers: {
-        "x-forwarded-for": "203.0.113.10, 70.0.0.1",
-        "x-real-ip": "198.51.100.22",
-        "cf-connecting-ip": "192.0.2.55",
-      },
-    })
-    expect(getClientIp(forwarded)).toBe("203.0.113.10")
-
-    const realIp = new Request("http://localhost", {
-      headers: {
-        "x-real-ip": "198.51.100.22",
-      },
-    })
-    expect(getClientIp(realIp)).toBe("198.51.100.22")
-
-    const cloudflare = new Request("http://localhost", {
-      headers: {
-        "cf-connecting-ip": "192.0.2.55",
-      },
-    })
-    expect(getClientIp(cloudflare)).toBe("192.0.2.55")
-
-    expect(getClientIp(new Request("http://localhost"))).toBe("unknown")
+  it("fails closed when the RPC fails", async () => {
+    rpc.mockResolvedValue({ data: null, error: { message: "unavailable" } })
+    await expect(consumeAuthRateLimit({ request: request(), scope: "auth-login", identity: "a", limit: 2, windowMs: 60_000 })).resolves.toMatchObject({ ok: false, unavailable: true })
   })
 
-  it("normalizes scope, ip and identity when building key", () => {
-    const request = new Request("http://localhost", {
-      headers: {
-        "x-forwarded-for": "203.0.113.10",
-      },
-    })
-
-    expect(buildAuthRateLimitKey(request, " Auth-Login ", " USER@DEMO.TEST ")).toBe("auth-login:203.0.113.10:user@demo.test")
-    expect(buildAuthRateLimitKey(request, "auth-login")).toBe("auth-login:203.0.113.10:anon")
+  it("derives distinct opaque buckets for distinct identities", async () => {
+    await consumeAuthRateLimit({ request: request(), scope: "auth-login", identity: "a", limit: 2, windowMs: 60_000 })
+    const first = rpc.mock.calls[0][1].p_bucket_key
+    rpc.mockClear()
+    await consumeAuthRateLimit({ request: request(), scope: "auth-login", identity: "b", limit: 2, windowMs: 60_000 })
+    expect(rpc.mock.calls[0][1].p_bucket_key).not.toBe(first)
   })
 
-  it("enforces limits and recovers after the configured time window", () => {
-    const first = consumeAuthRateLimit({ key: "auth-login:203.0.113.10:user@demo.test", limit: 2, windowMs: 60_000 })
-    const second = consumeAuthRateLimit({ key: "auth-login:203.0.113.10:user@demo.test", limit: 2, windowMs: 60_000 })
-    const blockedAtStart = consumeAuthRateLimit({ key: "auth-login:203.0.113.10:user@demo.test", limit: 2, windowMs: 60_000 })
-
-    expect(first.ok).toBe(true)
-    expect(second.ok).toBe(true)
-    expect(blockedAtStart.ok).toBe(false)
-    expect(blockedAtStart.retryAfterSec).toBe(60)
-
-    vi.advanceTimersByTime(30_000)
-    const blockedMidWindow = consumeAuthRateLimit({ key: "auth-login:203.0.113.10:user@demo.test", limit: 2, windowMs: 60_000 })
-    expect(blockedMidWindow.ok).toBe(false)
-    expect(blockedMidWindow.retryAfterSec).toBe(30)
-
-    vi.advanceTimersByTime(30_001)
-    const acceptedAfterReset = consumeAuthRateLimit({ key: "auth-login:203.0.113.10:user@demo.test", limit: 2, windowMs: 60_000 })
-    expect(acceptedAfterReset.ok).toBe(true)
-    expect(acceptedAfterReset.retryAfterSec).toBe(60)
-  })
-
-  it("cleans expired buckets even when the store is small", () => {
-    vi.setSystemTime(new Date("2026-05-05T01:00:00.000Z"))
-    const now = Date.now()
-    globalThis.__hoAuthRateLimitStore = new Map([
-      ["expired:key", { count: 2, resetAt: now - 1 }],
-    ])
-
-    const result = consumeAuthRateLimit({ key: "fresh:key", limit: 2, windowMs: 60_000 })
-
-    expect(result.ok).toBe(true)
-    expect(globalThis.__hoAuthRateLimitStore?.has("expired:key")).toBe(false)
-    expect(globalThis.__hoAuthRateLimitStore?.has("fresh:key")).toBe(true)
+  it("keeps IP limiting disabled by default", () => {
+    expect(getTrustedVercelIp(request())).toBeNull()
+    expect(buildAuthRateLimitKey(request(), "auth-login", "a")).toContain("no-trusted-ip")
   })
 })

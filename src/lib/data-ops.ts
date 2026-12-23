@@ -91,7 +91,7 @@ const entityConfigs: Record<DataOpsEntity, DataOpsEntityConfig> = {
       { key: "operation_name", header: "OPERACION" },
       { key: "review_post", header: "PUESTO" },
       { key: "officer_name", header: "OFICIAL" },
-      { key: "supervisor_id", header: "SUPERVISOR" },
+      { key: "supervisor_name", header: "SUPERVISOR" },
       { key: "status", header: "ESTADO" },
       { key: "type", header: "TIPO" },
       { key: "observations", header: "OBSERVACIONES" },
@@ -108,7 +108,7 @@ const entityConfigs: Record<DataOpsEntity, DataOpsEntityConfig> = {
       { key: "weapon_model", header: "ARMA_MODELO" },
       { key: "weapon_serial", header: "ARMA_SERIE" },
       { key: "lugar", header: "LUGAR" },
-      { key: "supervisor_id", header: "SUPERVISOR" },
+      { key: "supervisor_name", header: "SUPERVISOR" },
       { key: "status", header: "ESTADO" },
       { key: "type", header: "TIPO" },
       { key: "observations", header: "OBSERVACIONES" },
@@ -433,6 +433,7 @@ function prepareSupervisionExportRow(row: Record<string, unknown>): Record<strin
 
   const prepared: Record<string, unknown> = {
     ...analyticalRow,
+    supervisor_name: row.supervisor_name ?? row.supervisor_id ?? "",
     evidence_bundle: safeEvidenceBundle,
     gps_lat: gps.lat ?? "",
     gps_lng: gps.lng ?? "",
@@ -469,6 +470,54 @@ function prepareSupervisionExportRow(row: Record<string, unknown>): Record<strin
 
 function prepareDataOpsExportRows(entity: DataOpsEntity, rows: Record<string, unknown>[]) {
   return entity === "supervisions" ? rows.map(prepareSupervisionExportRow) : rows
+}
+
+export async function enrichDataOpsRowsForExport(
+  admin: SupabaseClient,
+  entity: DataOpsEntity,
+  rows: Record<string, unknown>[]
+) {
+  if (entity !== "supervisions" || rows.length === 0) return rows
+
+  const supervisorIds = Array.from(new Set(rows
+    .map((row) => String(row.supervisor_id ?? "").trim())
+    .filter((value) => value && !value.includes("@"))))
+  const supervisorEmails = Array.from(new Set(rows
+    .map((row) => String(row.supervisor_id ?? "").trim().toLowerCase())
+    .filter((value) => value.includes("@"))))
+
+  const [usersByIdResult, usersByEmailResult] = await Promise.all([
+    supervisorIds.length > 0
+      ? admin.from("users").select("id,email,first_name").in("id", supervisorIds)
+      : Promise.resolve({ data: [], error: null }),
+    supervisorEmails.length > 0
+      ? admin.from("users").select("id,email,first_name").in("email", supervisorEmails)
+      : Promise.resolve({ data: [], error: null }),
+  ])
+
+  const users = [
+    ...(usersByIdResult.error ? [] : usersByIdResult.data ?? []),
+    ...(usersByEmailResult.error ? [] : usersByEmailResult.data ?? []),
+  ] as Array<{ id?: unknown; email?: unknown; first_name?: unknown }>
+  const namesByReference = new Map<string, string>()
+
+  for (const user of users) {
+    const name = String(user.first_name ?? user.email ?? "").trim()
+    if (!name) continue
+    const id = String(user.id ?? "").trim()
+    const email = String(user.email ?? "").trim().toLowerCase()
+    if (id) namesByReference.set(id, name)
+    if (email) namesByReference.set(email, name)
+  }
+
+  return rows.map((row) => {
+    const reference = String(row.supervisor_id ?? "").trim()
+    const lookupKey = reference.includes("@") ? reference.toLowerCase() : reference
+    return {
+      ...row,
+      supervisor_name: namesByReference.get(lookupKey) ?? reference,
+    }
+  })
 }
 
 function csvEscape(value: unknown) {

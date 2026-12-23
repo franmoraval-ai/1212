@@ -10,13 +10,13 @@ import { OfflineSync } from "@/components/offline/offline-sync";
 const inter = Inter({ subsets: ['latin'] });
 
 export const metadata: Metadata = {
-  title: 'HO SEGURIDAD | Mando y Control',
+  title: 'Los Halcones del Oriente | Mando y Control',
   description: 'Sistema Operativo de Seguridad Táctica - Nivel 4',
   manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'HO Seguridad',
+    title: 'Los Halcones',
   },
   icons: {
     icon: '/icons/icon-192.png',
@@ -27,7 +27,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: '#22c55e',
+  themeColor: '#b91c1c',
   viewportFit: 'cover',
 };
 

@@ -1,149 +1,78 @@
-type RateLimitBucket = {
-  count: number
-  resetAt: number
-}
+import { createHmac } from "node:crypto"
+import { getAdminClient } from "@/lib/server-auth"
 
-type RateLimitStore = Map<string, RateLimitBucket>
-
-type RateLimitParams = {
-  key: string
-  limit: number
-  windowMs: number
-}
-
-type RateLimitResult = {
-  ok: boolean
-  retryAfterSec: number
-}
-
-type AuthRateLimitDefaults = {
-  limit: number
-  windowMs: number
-  enabled?: boolean
-}
-
-type AuthRateLimitConfig = {
-  limit: number
-  windowMs: number
-  enabled: boolean
-}
-
-const CLEANUP_MIN_STORE_SIZE = 250
-const CLEANUP_INTERVAL_MS = 30_000
-let lastCleanupAt = 0
-
-declare global {
-  var __hoAuthRateLimitStore: RateLimitStore | undefined
-}
-
-function getStore(): RateLimitStore {
-  if (!globalThis.__hoAuthRateLimitStore) {
-    globalThis.__hoAuthRateLimitStore = new Map<string, RateLimitBucket>()
-  }
-  return globalThis.__hoAuthRateLimitStore
-}
-
-function cleanupExpiredEntries(store: RateLimitStore, now: number) {
-  if (store.size < CLEANUP_MIN_STORE_SIZE && now - lastCleanupAt < CLEANUP_INTERVAL_MS) return
-
-  for (const [key, value] of store.entries()) {
-    if (value.resetAt <= now) {
-      store.delete(key)
-    }
-  }
-
-  lastCleanupAt = now
-}
+type AuthRateLimitDefaults = { limit: number; windowMs: number; enabled?: boolean }
+type AuthRateLimitConfig = { limit: number; windowMs: number; enabled: boolean }
+type RateLimitResult = { ok: boolean; retryAfterSec: number; unavailable?: boolean }
 
 function parsePositiveInt(value: string | undefined, fallback: number) {
   const parsed = Number.parseInt(String(value ?? "").trim(), 10)
-  if (!Number.isFinite(parsed) || parsed <= 0) return fallback
-  return parsed
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
 }
 
 function parseBoolean(value: string | undefined, fallback: boolean) {
   const normalized = String(value ?? "").trim().toLowerCase()
   if (!normalized) return fallback
-  if (["1", "true", "yes", "on"].includes(normalized)) return true
-  if (["0", "false", "no", "off"].includes(normalized)) return false
-  return fallback
+  return ["1", "true", "yes", "on"].includes(normalized) ? true : ["0", "false", "no", "off"].includes(normalized) ? false : fallback
 }
 
-function normalizeScopeForEnv(scope: string) {
-  return String(scope ?? "auth")
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "") || "AUTH"
+function normalizeScope(scope: string) {
+  return String(scope || "auth").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-") || "auth"
 }
 
 export function readAuthRateLimitConfig(scope: string, defaults: AuthRateLimitDefaults): AuthRateLimitConfig {
-  const normalizedScope = normalizeScopeForEnv(scope)
-  const prefix = `AUTH_RATE_LIMIT_${normalizedScope}`
-
-  const defaultEnabled = defaults.enabled ?? true
-  const globalEnabled = parseBoolean(process.env.AUTH_RATE_LIMIT_ENABLED, true)
-  const scopedEnabled = parseBoolean(process.env[`${prefix}_ENABLED`], defaultEnabled)
-
+  const prefix = `AUTH_RATE_LIMIT_${normalizeScope(scope).toUpperCase().replace(/-/g, "_")}`
   return {
-    enabled: globalEnabled && scopedEnabled,
+    enabled: parseBoolean(process.env.AUTH_RATE_LIMIT_ENABLED, true) && parseBoolean(process.env[`${prefix}_ENABLED`], defaults.enabled ?? true),
     limit: parsePositiveInt(process.env[`${prefix}_LIMIT`], defaults.limit),
     windowMs: parsePositiveInt(process.env[`${prefix}_WINDOW_MS`], defaults.windowMs),
   }
 }
 
-export function getClientIp(request: Request) {
-  const xForwardedFor = String(request.headers.get("x-forwarded-for") ?? "").trim()
-  if (xForwardedFor) {
-    return xForwardedFor.split(",")[0]?.trim() || "unknown"
-  }
-
-  const realIp = String(request.headers.get("x-real-ip") ?? "").trim()
-  if (realIp) return realIp
-
-  const cfConnectingIp = String(request.headers.get("cf-connecting-ip") ?? "").trim()
-  if (cfConnectingIp) return cfConnectingIp
-
-  return "unknown"
+// IP limiting remains opt-in until the direct-Vercel/proxy topology is documented.
+export function getTrustedVercelIp(request: Request) {
+  if (!parseBoolean(process.env.AUTH_RATE_LIMIT_TRUSTED_IP_ENABLED, false)) return null
+  const value = String(request.headers.get("x-forwarded-for") ?? "").trim()
+  const ip = value.split(",")[0]?.trim() || ""
+  return ip && ip.length <= 128 ? ip : null
 }
 
 export function buildAuthRateLimitKey(request: Request, scope: string, identity?: string) {
-  const ip = getClientIp(request).toLowerCase()
-  const normalizedScope = String(scope ?? "auth").trim().toLowerCase()
-  const normalizedIdentity = String(identity ?? "").trim().toLowerCase() || "anon"
-  return `${normalizedScope}:${ip}:${normalizedIdentity}`
+  return `${normalizeScope(scope)}:${getTrustedVercelIp(request) ?? "no-trusted-ip"}:${String(identity ?? "anon").trim().toLowerCase() || "anon"}`
 }
 
-export function consumeAuthRateLimit(params: RateLimitParams): RateLimitResult {
-  const now = Date.now()
-  const store = getStore()
-  cleanupExpiredEntries(store, now)
+function hmacBucket(value: string) {
+  const secret = String(process.env.AUTH_RATE_LIMIT_HMAC_SECRET ?? "")
+  if (secret.length < 32) return null
+  return createHmac("sha256", secret).update(value).digest("hex")
+}
 
-  const key = String(params.key).trim()
-  const limit = Math.max(1, Number(params.limit ?? 1))
-  const windowMs = Math.max(1000, Number(params.windowMs ?? 60_000))
+async function consumeBucket(scope: string, kind: "identity" | "ip" | "global", value: string, limit: number, windowMs: number): Promise<RateLimitResult> {
+  const bucketKey = hmacBucket(`v1:${normalizeScope(scope)}:${kind}:${value}`)
+  if (!bucketKey) return { ok: false, retryAfterSec: 60, unavailable: true }
+  const { admin } = getAdminClient()
+  if (!admin) return { ok: false, retryAfterSec: 60, unavailable: true }
+  const { data, error } = await admin.rpc("consume_auth_rate_limit", {
+    p_bucket_key: bucketKey,
+    p_limit: Math.max(1, Math.floor(limit)),
+    p_window_seconds: Math.max(1, Math.ceil(windowMs / 1000)),
+  })
+  const row = Array.isArray(data) ? data[0] : data
+  if (error || !row || typeof row.allowed !== "boolean") return { ok: false, retryAfterSec: 60, unavailable: true }
+  return { ok: row.allowed, retryAfterSec: Math.max(1, Number(row.retry_after_seconds) || 1) }
+}
 
-  const existing = store.get(key)
-  if (!existing || existing.resetAt <= now) {
-    store.set(key, {
-      count: 1,
-      resetAt: now + windowMs,
-    })
-    return { ok: true, retryAfterSec: Math.ceil(windowMs / 1000) }
-  }
-
-  if (existing.count >= limit) {
-    const remainingMs = Math.max(0, existing.resetAt - now)
-    return {
-      ok: false,
-      retryAfterSec: Math.max(1, Math.ceil(remainingMs / 1000)),
-    }
-  }
-
-  existing.count += 1
-  store.set(key, existing)
-  return {
-    ok: true,
-    retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - now) / 1000)),
-  }
+export async function consumeAuthRateLimit(input: { request: Request; scope: string; identity?: string; limit: number; windowMs: number; mode?: "all" | "global" | "identity" }): Promise<RateLimitResult> {
+  const identity = String(input.identity ?? "anon").trim().toLowerCase() || "anon"
+  const mode = input.mode ?? "all"
+  const checks: Array<Promise<RateLimitResult>> = []
+  if (mode !== "global") checks.push(consumeBucket(input.scope, "identity", identity, input.limit, input.windowMs))
+  if (mode !== "identity") checks.push(consumeBucket(input.scope, "global", "all", Math.max(input.limit * 100, 1000), input.windowMs))
+  const ip = getTrustedVercelIp(input.request)
+  if (ip && mode !== "identity") checks.push(consumeBucket(input.scope, "ip", ip, Math.max(input.limit * 10, 100), input.windowMs))
+  const results = await Promise.all(checks)
+  const unavailable = results.find((result) => result.unavailable)
+  if (unavailable) return unavailable
+  const blocked = results.find((result) => !result.ok)
+  return blocked ?? { ok: true, retryAfterSec: Math.max(...results.map((result) => result.retryAfterSec)) }
 }

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { createClient as createSupabaseClient } from "@supabase/supabase-js"
 import { isAuthTimeoutError, withAuthTimeout } from "@/lib/auth-route-timeout"
 import { getAdminClient } from "@/lib/server-auth"
-import { buildAuthRateLimitKey, consumeAuthRateLimit, readAuthRateLimitConfig } from "@/lib/auth-rate-limit"
+import { consumeAuthRateLimit, readAuthRateLimitConfig } from "@/lib/auth-rate-limit"
 import { logSecurityEvent } from "@/lib/security-telemetry"
 import { mapPasswordProviderError, validateStrongPassword } from "@/lib/password-policy"
 import { selectUserByNormalizedEmail } from "@/lib/users-email"
@@ -49,13 +49,14 @@ export async function POST(request: Request) {
     })
 
     if (rateLimitConfig.enabled) {
-      const rateLimit = consumeAuthRateLimit({
-        key: buildAuthRateLimitKey(request, "auth-signup", email),
+      const rateLimit = await consumeAuthRateLimit({
+        request, scope: "auth-signup", identity: email,
         limit: rateLimitConfig.limit,
         windowMs: rateLimitConfig.windowMs,
       })
 
       if (!rateLimit.ok) {
+        if (rateLimit.unavailable) return NextResponse.json({ error: "El control de seguridad no está disponible. Intente nuevamente." }, { status: 503 })
         logSecurityEvent(request, {
           event: "auth.signup.rate_limited",
           severity: "warn",

@@ -15,7 +15,9 @@ import { useSupabase, useUser } from "@/supabase"
 import { toSnakeCaseKeys, nowIso } from "@/lib/supabase-db"
 import { useToast } from "@/hooks/use-toast"
 import { fetchInternalApi } from "@/lib/internal-api"
-import { Building2, Cpu, Loader2, Pencil, Plus, RadioTower, ShieldCheck, Trash2, UserRound, Users, X } from "lucide-react"
+import { Building2, Cpu, Loader2, Pencil, Plus, RadioTower, ShieldCheck, Smartphone, Trash2, UserRound, Users, X } from "lucide-react"
+import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog"
+import { QRCodeSVG } from "qrcode.react"
 
 type OperationCatalogRow = {
   id: string
@@ -47,18 +49,34 @@ type StationProfileRecord = {
   notes?: string | null
   registeredAt?: string | null
   updatedAt?: string | null
+  deviceRegistered?: boolean
+  activeOfficerCount?: number
+  activeRoundCount?: number
+  totalRoundCount?: number
+}
+
+type StationRoundRecord = {
+  id: string
+  name?: string
+  post?: string
+  status?: string
+  frequency?: string
+  operationCatalogId?: string
+  operation_catalog_id?: string
 }
 
 type OperationCatalogMutationResult = {
   ok: boolean
   status: number
   error?: string
+  disposition?: "deleted" | "archived"
 }
 
 export default function OperationsPage() {
   const { supabase, user } = useSupabase()
   const { isUserLoading } = useUser()
   const { toast } = useToast()
+  const canManageCatalog = Number(user?.roleLevel ?? 0) >= 3
   const isDirectorUser = Number(user?.roleLevel ?? 0) >= 4
   const [editingId, setEditingId] = useState<string | null>(null)
   const [appendOperationName, setAppendOperationName] = useState<string | null>(null)
@@ -71,6 +89,7 @@ export default function OperationsPage() {
   const [authorizationError, setAuthorizationError] = useState<string | null>(null)
   const [authorizationSearch, setAuthorizationSearch] = useState("")
   const [stationProfiles, setStationProfiles] = useState<StationProfileRecord[]>([])
+  const [stationRounds, setStationRounds] = useState<StationRoundRecord[]>([])
   const [stationProfilesLoading, setStationProfilesLoading] = useState(false)
   const [stationProfilesError, setStationProfilesError] = useState<string | null>(null)
   const [profileDialogOpen, setProfileDialogOpen] = useState(false)
@@ -80,6 +99,16 @@ export default function OperationsPage() {
   const [profileNotes, setProfileNotes] = useState("")
   const [profileSaving, setProfileSaving] = useState(false)
   const [profileError, setProfileError] = useState<string | null>(null)
+  const [profileDeviceRegistered, setProfileDeviceRegistered] = useState(false)
+  const [profileDeviceBoundHere, setProfileDeviceBoundHere] = useState(false)
+  const [profileDeviceBinding, setProfileDeviceBinding] = useState(false)
+  const [enrollmentOfficers, setEnrollmentOfficers] = useState<StationAuthorizationOfficer[]>([])
+  const [enrollmentOfficerId, setEnrollmentOfficerId] = useState("")
+  const [enrollmentUrl, setEnrollmentUrl] = useState("")
+  const [enrollmentExpiresAt, setEnrollmentExpiresAt] = useState("")
+  const [enrollmentGenerating, setEnrollmentGenerating] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<OperationCatalogRow | null>(null)
+  const [isDeleting, setIsDeleting] = useState(false)
 
   const [formData, setFormData] = useState({
     operationName: "",
@@ -98,6 +127,15 @@ export default function OperationsPage() {
   const totalPosts = operations?.length ?? 0
   const stationProfilesMap = useMemo(() => new Map(stationProfiles.map((profile) => [profile.operationCatalogId, profile])), [stationProfiles])
   const enabledProfilesCount = useMemo(() => stationProfiles.filter((profile) => profile.isEnabled).length, [stationProfiles])
+  const selectedProfile = selectedProfileOperation
+    ? stationProfilesMap.get(selectedProfileOperation.id) ?? null
+    : null
+  const selectedProfileRounds = useMemo(
+    () => stationRounds.filter((round) => (
+      String(round.operationCatalogId ?? round.operation_catalog_id ?? "").trim() === String(selectedProfileOperation?.id ?? "").trim()
+    )),
+    [selectedProfileOperation?.id, stationRounds]
+  )
 
   const groupedOperations = useMemo(() => {
     const groups = new Map<string, { operationName: string; items: OperationCatalogRow[] }>()
@@ -150,11 +188,12 @@ export default function OperationsPage() {
         method,
         body: JSON.stringify(body),
       })
-      const result = (await response.json().catch(() => ({}))) as { error?: string }
+      const result = (await response.json().catch(() => ({}))) as { error?: string; disposition?: "deleted" | "archived" }
       return {
         ok: response.ok,
         status: response.status,
         error: response.ok ? undefined : String(result.error ?? "No se pudo guardar el catálogo operativo."),
+        disposition: response.ok ? result.disposition : undefined,
       }
     } catch {
       return {
@@ -169,16 +208,23 @@ export default function OperationsPage() {
     setStationProfilesLoading(true)
     setStationProfilesError(null)
     try {
-      const response = await fetchWithAuthRetry("/api/station-profiles", {
-        method: "GET",
-      })
-      const result = (await response.json()) as { error?: string; profiles?: StationProfileRecord[] }
-      if (!response.ok) {
+      const [profilesResponse, roundsResponse] = await Promise.all([
+        fetchWithAuthRetry("/api/station-profiles", { method: "GET" }),
+        fetchWithAuthRetry("/api/rounds/context?includeReports=0&includeSecurityConfig=0&includeSessions=0&includeAuthorizedOperations=0", { method: "GET" }),
+      ])
+      const [result, roundsResult] = await Promise.all([
+        profilesResponse.json() as Promise<{ error?: string; profiles?: StationProfileRecord[] }>,
+        roundsResponse.json() as Promise<{ error?: string; rounds?: StationRoundRecord[] }>,
+      ])
+      if (!profilesResponse.ok) {
         setStationProfiles([])
         setStationProfilesError(String(result.error ?? "No se pudieron cargar los registros L1 operativos."))
         return
       }
       setStationProfiles(Array.isArray(result.profiles) ? result.profiles : [])
+      if (roundsResponse.ok) {
+        setStationRounds(Array.isArray(roundsResult.rounds) ? roundsResult.rounds : [])
+      }
     } catch {
       setStationProfiles([])
       setStationProfilesError("No se pudieron cargar los registros L1 operativos.")
@@ -364,17 +410,26 @@ export default function OperationsPage() {
   }
 
   const handleDelete = async (id: string) => {
-    const result = await mutateOperationCatalog("DELETE", { id })
-    if (!result.ok) {
-      toast({ title: "Error", description: result.error, variant: "destructive" })
-      return
-    }
+    if (isDeleting) return
+    setIsDeleting(true)
+    try {
+      const result = await mutateOperationCatalog("DELETE", { id })
+      if (!result.ok) {
+        toast({ title: "No se pudo retirar", description: result.error, variant: "destructive" })
+        return
+      }
 
-    toast({
-      title: "Eliminado",
-      description: "Puesto eliminado del centro operativo.",
-    })
-    void reload(false)
+      toast(result.disposition === "archived" ? {
+        title: "Puesto archivado",
+        description: "Se desactivó y se conservó su historial de supervisión.",
+      } : {
+        title: "Puesto eliminado",
+        description: "El puesto sin historial se eliminó del centro operativo.",
+      })
+      void reload(false)
+    } finally {
+      setIsDeleting(false)
+    }
   }
 
   const handleOpenAuthorizations = useCallback(async (item: OperationCatalogRow) => {
@@ -409,15 +464,138 @@ export default function OperationsPage() {
     }
   }, [fetchWithAuthRetry])
 
+  const loadProfileDeviceBinding = useCallback(async (operationCatalogId: string) => {
+    try {
+      const response = await fetchWithAuthRetry(`/api/station-device?operationCatalogId=${encodeURIComponent(operationCatalogId)}`, { method: "GET" })
+      const result = (await response.json()) as {
+        error?: string
+        registered?: boolean
+        boundHere?: boolean
+        device?: { deviceLabel?: string | null }
+      }
+      if (!response.ok) {
+        setProfileDeviceRegistered(false)
+        setProfileDeviceBoundHere(false)
+        setProfileError(String(result.error ?? "No se pudo consultar el celular del puesto."))
+        return
+      }
+      setProfileDeviceRegistered(Boolean(result.registered))
+      setProfileDeviceBoundHere(Boolean(result.boundHere))
+      if (result.device?.deviceLabel) {
+        setProfileDeviceLabel(String(result.device.deviceLabel).trim())
+      }
+    } catch {
+      setProfileDeviceRegistered(false)
+      setProfileDeviceBoundHere(false)
+    }
+  }, [fetchWithAuthRetry])
+
   const handleOpenProfileDialog = useCallback((item: OperationCatalogRow) => {
     const existing = stationProfilesMap.get(String(item.id ?? ""))
     setSelectedProfileOperation(item)
     setProfileEnabled(existing?.isEnabled ?? item.isActive !== false)
     setProfileDeviceLabel(String(existing?.deviceLabel ?? "").trim())
     setProfileNotes(String(existing?.notes ?? "").trim())
+    setProfileDeviceRegistered(false)
+    setProfileDeviceBoundHere(false)
+    setEnrollmentOfficerId("")
+    setEnrollmentUrl("")
+    setEnrollmentExpiresAt("")
     setProfileError(null)
     setProfileDialogOpen(true)
-  }, [stationProfilesMap])
+    void loadProfileDeviceBinding(String(item.id ?? ""))
+    void fetchWithAuthRetry(`/api/station-authorizations?operationCatalogId=${encodeURIComponent(item.id)}`, { method: "GET" })
+      .then(async (response) => {
+        const result = await response.json().catch(() => ({})) as { officers?: StationAuthorizationOfficer[] }
+        setEnrollmentOfficers(response.ok && Array.isArray(result.officers)
+          ? result.officers.filter((officer) => officer.isAuthorized)
+          : [])
+      })
+      .catch(() => setEnrollmentOfficers([]))
+  }, [fetchWithAuthRetry, loadProfileDeviceBinding, stationProfilesMap])
+
+  const handleGenerateEnrollment = useCallback(async () => {
+    if (!selectedProfileOperation?.id || !enrollmentOfficerId || !profileDeviceLabel.trim()) {
+      setProfileError("Seleccione oficial L1 e indique la etiqueta del celular.")
+      return
+    }
+    setEnrollmentGenerating(true)
+    setProfileError(null)
+    try {
+      const response = await fetchWithAuthRetry("/api/station-device/enroll", {
+        method: "POST",
+        body: JSON.stringify({
+          operationCatalogId: selectedProfileOperation.id,
+          officerUserId: enrollmentOfficerId,
+          deviceLabel: profileDeviceLabel.trim(),
+        }),
+      })
+      const result = await response.json().catch(() => ({})) as { error?: string; enrollmentUrl?: string; expiresAt?: string }
+      if (!response.ok || !result.enrollmentUrl) {
+        setProfileError(String(result.error ?? "No se pudo generar el QR."))
+        return
+      }
+      setEnrollmentUrl(result.enrollmentUrl)
+      setEnrollmentExpiresAt(String(result.expiresAt ?? ""))
+    } catch {
+      setProfileError("No se pudo generar el QR.")
+    } finally {
+      setEnrollmentGenerating(false)
+    }
+  }, [enrollmentOfficerId, fetchWithAuthRetry, profileDeviceLabel, selectedProfileOperation?.id])
+
+  const handleBindCurrentDevice = useCallback(async () => {
+    if (!selectedProfileOperation?.id || !profileDeviceLabel.trim()) {
+      setProfileError("Indique una etiqueta para vincular este celular.")
+      return
+    }
+    setProfileDeviceBinding(true)
+    setProfileError(null)
+    try {
+      const response = await fetchWithAuthRetry("/api/station-device", {
+        method: "POST",
+        body: JSON.stringify({
+          operationCatalogId: selectedProfileOperation.id,
+          deviceLabel: profileDeviceLabel.trim(),
+        }),
+      })
+      const result = (await response.json()) as { error?: string }
+      if (!response.ok) {
+        setProfileError(String(result.error ?? "No se pudo vincular este celular."))
+        return
+      }
+      setProfileDeviceRegistered(true)
+      setProfileDeviceBoundHere(true)
+      void loadProfiles()
+      toast({ title: "Celular vinculado", description: "Este dispositivo quedó autorizado exclusivamente para el puesto." })
+    } catch {
+      setProfileError("No se pudo vincular este celular.")
+    } finally {
+      setProfileDeviceBinding(false)
+    }
+  }, [fetchWithAuthRetry, loadProfiles, profileDeviceLabel, selectedProfileOperation?.id, toast])
+
+  const handleUnbindDevice = useCallback(async () => {
+    if (!selectedProfileOperation?.id) return
+    setProfileDeviceBinding(true)
+    setProfileError(null)
+    try {
+      const response = await fetchWithAuthRetry(`/api/station-device?operationCatalogId=${encodeURIComponent(selectedProfileOperation.id)}`, { method: "DELETE" })
+      const result = (await response.json()) as { error?: string }
+      if (!response.ok) {
+        setProfileError(String(result.error ?? "No se pudo desvincular el celular."))
+        return
+      }
+      setProfileDeviceRegistered(false)
+      setProfileDeviceBoundHere(false)
+      void loadProfiles()
+      toast({ title: "Celular desvinculado", description: "El puesto ya no permite operación desde el dispositivo anterior." })
+    } catch {
+      setProfileError("No se pudo desvincular el celular.")
+    } finally {
+      setProfileDeviceBinding(false)
+    }
+  }, [fetchWithAuthRetry, loadProfiles, selectedProfileOperation?.id, toast])
 
   const handleSaveProfile = useCallback(async () => {
     if (!selectedProfileOperation?.id) return
@@ -503,6 +681,17 @@ export default function OperationsPage() {
 
   return (
     <div className="p-4 md:p-10 space-y-8 max-w-7xl mx-auto animate-in fade-in duration-500">
+      <ConfirmDeleteDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        title="¿Retirar este puesto?"
+        description={deleteTarget
+          ? `${String(deleteTarget.operationName ?? "")} · ${String(deleteTarget.clientName ?? "")}. ${isDirectorUser ? "Si tiene historial, se archivará para conservar las boletas; si no tiene historial, se eliminará definitivamente." : "Solo se eliminará si no tiene historial. Los puestos con boletas deben ser archivados por L4."}`
+          : "Confirme la acción."}
+        onConfirm={async () => { if (deleteTarget) await handleDelete(deleteTarget.id) }}
+        isLoading={isDeleting}
+      />
+
       <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
         <div className="space-y-1">
           <h1 className="text-3xl md:text-4xl font-black tracking-tighter uppercase text-white italic">PUESTOS OPERATIVOS</h1>
@@ -562,6 +751,9 @@ export default function OperationsPage() {
                 placeholder="Ej: BCR SAN JOSE"
                 className="bg-black/30 border-white/10"
               />
+              <p className="text-[10px] text-white/50">
+                El celular, oficiales y rondas se configuran desde la ficha L1 de cada puesto.
+              </p>
             </div>
 
             <div className="space-y-1.5">
@@ -683,6 +875,10 @@ export default function OperationsPage() {
                                 <tbody>
                                   {group.items.map((item) => {
                                     const isActive = item.isActive !== false
+                                    const stationProfile = stationProfilesMap.get(String(item.id ?? ""))
+                                    const deviceReady = Boolean(stationProfile?.deviceRegistered)
+                                    const officerReady = Number(stationProfile?.activeOfficerCount ?? 0) > 0
+                                    const roundReady = Number(stationProfile?.activeRoundCount ?? 0) > 0
                                     return (
                                       <tr key={item.id} className="border-b border-white/5">
                                         <td className="px-3 py-2 text-[10px] text-white/80 uppercase">{String(item.clientName ?? "")}</td>
@@ -703,13 +899,21 @@ export default function OperationsPage() {
                                               </span>
                                             )}
                                             {(() => {
-                                              const stationProfile = stationProfilesMap.get(String(item.id ?? ""))
                                               return (
                                                 <span className={`inline-flex items-center rounded-full px-2 py-1 text-[10px] font-black uppercase ${stationProfile?.isEnabled ? "bg-cyan-400/15 text-cyan-200" : "bg-white/10 text-white/55"}`}>
                                                   <RadioTower className="w-3 h-3 mr-1" /> {stationProfile?.isEnabled ? "L1 activo" : "L1 pausado"}
                                                 </span>
                                               )
                                             })()}
+                                            <span className={`inline-flex items-center rounded-full px-2 py-1 text-[10px] font-black uppercase ${deviceReady ? "bg-emerald-400/15 text-emerald-200" : "bg-amber-400/15 text-amber-200"}`}>
+                                              <Smartphone className="w-3 h-3 mr-1" /> {deviceReady ? "Celular" : "Sin celular"}
+                                            </span>
+                                            <span className={`inline-flex items-center rounded-full px-2 py-1 text-[10px] font-black uppercase ${officerReady ? "bg-cyan-400/15 text-cyan-200" : "bg-white/10 text-white/55"}`}>
+                                              <Users className="w-3 h-3 mr-1" /> {stationProfile?.activeOfficerCount ?? 0} oficiales
+                                            </span>
+                                            <span className={`inline-flex items-center rounded-full px-2 py-1 text-[10px] font-black uppercase ${roundReady ? "bg-primary/15 text-primary" : "bg-white/10 text-white/55"}`}>
+                                              {stationProfile?.activeRoundCount ?? 0}/{stationProfile?.totalRoundCount ?? 0} rondas activas
+                                            </span>
                                           </div>
                                         </td>
                                         <td className="px-3 py-2 text-right">
@@ -735,23 +939,29 @@ export default function OperationsPage() {
                                               </Button>
                                             </>
                                           ) : null}
-                                          <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className="h-8 w-8 text-white/40 hover:text-primary mr-1"
-                                            onClick={() => handleStartEdit(item)}
-                                            title="Editar"
-                                          >
-                                            <Pencil className="w-4 h-4" />
-                                          </Button>
-                                          <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className="h-8 w-8 text-white/40 hover:text-red-400"
-                                            onClick={() => handleDelete(item.id)}
-                                          >
-                                            <Trash2 className="w-4 h-4" />
-                                          </Button>
+                                          {canManageCatalog ? (
+                                            <>
+                                              <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="h-8 w-8 text-white/40 hover:text-primary mr-1"
+                                                onClick={() => handleStartEdit(item)}
+                                                title="Editar"
+                                              >
+                                                <Pencil className="w-4 h-4" />
+                                              </Button>
+                                              <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="h-8 w-8 text-white/40 hover:text-red-400"
+                                                onClick={() => setDeleteTarget(item)}
+                                                title="Retirar puesto"
+                                                aria-label={`Retirar puesto ${String(item.clientName ?? "")}`}
+                                              >
+                                                <Trash2 className="w-4 h-4" />
+                                              </Button>
+                                            </>
+                                          ) : null}
                                         </td>
                                       </tr>
                                     )
@@ -842,7 +1052,7 @@ export default function OperationsPage() {
       </Dialog>
 
       <Dialog open={profileDialogOpen} onOpenChange={setProfileDialogOpen}>
-        <DialogContent className="bg-black border-white/10 text-white w-[95vw] md:max-w-xl">
+        <DialogContent className="bg-black border-white/10 text-white w-[95vw] md:max-w-xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 uppercase text-sm font-black tracking-wider">
               <Cpu className="w-4 h-4 text-primary" /> Registro L1 operativo
@@ -860,6 +1070,25 @@ export default function OperationsPage() {
               <p className="text-xs text-white/80 leading-5">
                 Este registro convierte el puesto del catálogo en una entidad L1 operativa independiente del oficial que tome turno.
               </p>
+            </div>
+
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+              <div className="rounded border border-white/10 bg-black/25 p-3">
+                <p className="text-[9px] font-black uppercase text-white/45">Perfil L1</p>
+                <p className={`mt-1 text-[10px] font-black uppercase ${profileEnabled ? "text-emerald-300" : "text-white/55"}`}>{profileEnabled ? "Activo" : "Pausado"}</p>
+              </div>
+              <div className="rounded border border-white/10 bg-black/25 p-3">
+                <p className="text-[9px] font-black uppercase text-white/45">Celular</p>
+                <p className={`mt-1 text-[10px] font-black uppercase ${profileDeviceRegistered ? "text-emerald-300" : "text-amber-200"}`}>{profileDeviceRegistered ? "Vinculado" : "Pendiente"}</p>
+              </div>
+              <div className="rounded border border-white/10 bg-black/25 p-3">
+                <p className="text-[9px] font-black uppercase text-white/45">Oficiales</p>
+                <p className={`mt-1 text-[10px] font-black uppercase ${(selectedProfile?.activeOfficerCount ?? 0) > 0 ? "text-cyan-200" : "text-white/55"}`}>{selectedProfile?.activeOfficerCount ?? 0} activos</p>
+              </div>
+              <div className="rounded border border-white/10 bg-black/25 p-3">
+                <p className="text-[9px] font-black uppercase text-white/45">Rondas</p>
+                <p className={`mt-1 text-[10px] font-black uppercase ${(selectedProfile?.activeRoundCount ?? 0) > 0 ? "text-primary" : "text-white/55"}`}>{selectedProfile?.activeRoundCount ?? 0}/{selectedProfile?.totalRoundCount ?? 0} activas</p>
+              </div>
             </div>
 
             <div className="space-y-1.5">
@@ -881,6 +1110,140 @@ export default function OperationsPage() {
                 placeholder="Ej: TABLET PUESTO NORTE"
                 className="bg-black/30 border-white/10"
               />
+            </div>
+
+            <div className="rounded border border-cyan-400/20 bg-cyan-400/10 p-4 space-y-3">
+              <div className="flex items-start gap-3">
+                <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-cyan-200" />
+                <div>
+                  <p className="text-[10px] font-black uppercase text-cyan-100">
+                    {profileDeviceBoundHere
+                      ? "Este celular está vinculado al puesto"
+                      : profileDeviceRegistered
+                        ? "El puesto está vinculado a otro celular"
+                        : "El puesto no tiene celular vinculado"}
+                  </p>
+                  <p className="mt-1 text-[10px] leading-4 text-white/55">
+                    Abra esta ficha desde el celular corporativo que quedará autorizado exclusivamente para este puesto.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 bg-cyan-300 text-black hover:bg-cyan-200 text-[10px] font-black uppercase"
+                  disabled={profileDeviceBinding || !profileDeviceLabel.trim()}
+                  onClick={() => void handleBindCurrentDevice()}
+                >
+                  {profileDeviceBinding ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <Smartphone className="w-3.5 h-3.5 mr-1" />}
+                  {profileDeviceBoundHere ? "Renovar vínculo" : "Vincular este celular"}
+                </Button>
+                {profileDeviceRegistered ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 border-red-400/30 text-red-200 text-[10px] font-black uppercase"
+                    disabled={profileDeviceBinding}
+                    onClick={() => void handleUnbindDevice()}
+                  >
+                    Desvincular
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="rounded border border-primary/20 bg-primary/10 p-4 space-y-3">
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-widest text-primary">Vinculación remota recomendada</p>
+                <p className="mt-1 text-[10px] leading-4 text-white/60">
+                  Genere un QR de 30 minutos para que el celular ingrese únicamente con su cuenta L1 autorizada. No requiere iniciar sesión L4 en el celular.
+                </p>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-[10px] uppercase font-black text-white/70">Cuenta L1 del puesto</Label>
+                <Select value={enrollmentOfficerId} onValueChange={setEnrollmentOfficerId}>
+                  <SelectTrigger className="bg-black/30 border-white/10"><SelectValue placeholder="Seleccione oficial autorizado" /></SelectTrigger>
+                  <SelectContent>
+                    {enrollmentOfficers.map((officer) => (
+                      <SelectItem key={officer.id} value={officer.id}>{officer.name} · {officer.email}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <Button
+                type="button"
+                className="h-9 bg-primary text-black font-black uppercase text-[10px]"
+                onClick={() => void handleGenerateEnrollment()}
+                disabled={enrollmentGenerating || !profileDeviceLabel.trim() || !enrollmentOfficerId}
+              >
+                {enrollmentGenerating ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <Smartphone className="w-3.5 h-3.5 mr-1" />}
+                Generar QR por 30 minutos
+              </Button>
+              {enrollmentUrl ? (
+                <div className="flex flex-col items-center gap-2 rounded border border-white/10 bg-white p-4 text-black">
+                  <QRCodeSVG value={enrollmentUrl} size={220} level="H" marginSize={2} />
+                  <p className="text-center text-[10px] font-black uppercase">Escanear desde el celular corporativo</p>
+                  {enrollmentExpiresAt ? <p className="text-[10px]">Vence: {new Date(enrollmentExpiresAt).toLocaleString()}</p> : null}
+                </div>
+              ) : null}
+              <p className="text-[9px] uppercase text-white/40">Uso único. Si vence o se revoca, genere uno nuevo.</p>
+            </div>
+
+            <div className="rounded border border-white/10 bg-black/25 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-black uppercase text-white/70">Oficiales autorizados</p>
+                  <p className="mt-1 text-[10px] uppercase text-white/45">{selectedProfile?.activeOfficerCount ?? 0} pueden cubrir este puesto.</p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="border-cyan-400/30 text-cyan-200 text-[10px] font-black uppercase"
+                  onClick={() => {
+                    if (!selectedProfileOperation) return
+                    setProfileDialogOpen(false)
+                    void handleOpenAuthorizations(selectedProfileOperation)
+                  }}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 mr-1" /> Gestionar
+                </Button>
+              </div>
+            </div>
+
+            <div className="rounded border border-white/10 bg-black/25 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-black uppercase text-white/70">Rondas vinculadas</p>
+                  <p className="mt-1 text-[10px] uppercase text-white/45">{selectedProfileRounds.length} definiciones; configure la frecuencia antes de operar.</p>
+                </div>
+                <Button asChild variant="outline" size="sm" className="border-primary/30 text-primary text-[10px] font-black uppercase">
+                  <a href="/rounds">Gestionar rondas</a>
+                </Button>
+              </div>
+              {selectedProfileRounds.length === 0 ? (
+                <p className="rounded border border-dashed border-white/15 p-3 text-[10px] uppercase text-white/45">Este puesto no tiene rondas vinculadas.</p>
+              ) : (
+                <div className="space-y-2">
+                  {selectedProfileRounds.map((round) => (
+                    <a
+                      key={round.id}
+                      href={`/rounds?roundId=${encodeURIComponent(round.id)}`}
+                      className="flex items-center justify-between gap-3 rounded border border-white/10 bg-black/20 px-3 py-2 hover:bg-white/5"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-[10px] font-black uppercase text-white">{round.name || "Ronda"}</p>
+                        <p className="truncate text-[9px] uppercase text-white/45">{round.frequency || "Sin frecuencia"}</p>
+                      </div>
+                      <span className={`shrink-0 rounded px-2 py-1 text-[9px] font-black uppercase ${String(round.status ?? "").toLowerCase() === "activa" ? "bg-emerald-400/15 text-emerald-200" : "bg-white/10 text-white/55"}`}>
+                        {String(round.status ?? "Inactiva")}
+                      </span>
+                    </a>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="space-y-1.5">

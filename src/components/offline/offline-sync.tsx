@@ -4,12 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Wifi, WifiOff, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { useSupabase } from "@/supabase";
+import { useSupabase, useUser } from "@/supabase";
 import { useToast } from "@/hooks/use-toast";
 import { useSharedPoll } from "@/hooks/use-shared-poll";
 import { clearDroppedOfflineQueue, flushOfflineMutations, getDroppedOfflineQueueItems, getDroppedOfflineQueueSize, getDroppedOfflineQueueSummary, getOfflineQueueSize, OFFLINE_MUTATIONS_CHANGED_EVENT, removeDroppedOfflineQueueItem } from "@/lib/offline-mutations";
 import { clearDroppedOfflineRoundSessionQueue, flushOfflineRoundSessionOperations, getDroppedOfflineRoundSessionQueueItems, getDroppedOfflineRoundSessionQueueSize, getDroppedOfflineRoundSessionQueueSummary, getOfflineRoundSessionQueueSize, OFFLINE_ROUND_SESSION_OPS_CHANGED_EVENT, removeDroppedOfflineRoundSessionQueueItem } from "@/lib/offline-round-session-ops";
 import { classifyOfflineDropReason } from "@/lib/offline-drop-reasons";
+import { isClientPortalMode } from "@/lib/access-control";
 
 type ReviewQueueItem = {
   id: string;
@@ -38,7 +39,9 @@ function stringifyPreview(value: unknown) {
 
 export function OfflineSync() {
   const { supabase } = useSupabase();
+  const { user } = useUser();
   const { toast } = useToast();
+  const isClientPortalUser = isClientPortalMode(user?.customPermissions);
   const [isOnline, setIsOnline] = useState(() => (typeof window === "undefined" ? true : window.navigator.onLine));
   const [mutationPending, setMutationPending] = useState(() => getOfflineQueueSize());
   const [sessionPending, setSessionPending] = useState(() => getOfflineRoundSessionQueueSize());
@@ -56,7 +59,10 @@ export function OfflineSync() {
     return [...mutationItems, ...sessionItems].join(" | ");
   }, [droppedRoundSessionSummary, droppedSummary]);
 
-  const shouldShowBanner = useMemo(() => !isOnline || pending > 0 || droppedPending > 0, [isOnline, pending, droppedPending]);
+  const shouldShowBanner = useMemo(
+    () => !isClientPortalUser && (!isOnline || pending > 0 || droppedPending > 0),
+    [droppedPending, isClientPortalUser, isOnline, pending]
+  );
 
   const refreshPending = useCallback(() => {
     setMutationPending(getOfflineQueueSize());
@@ -110,9 +116,10 @@ export function OfflineSync() {
     };
   }, [refreshPending]);
 
-  useSharedPoll(refreshPending, 15000);
+  useSharedPoll(refreshPending, 15000, { enabled: !isClientPortalUser });
 
   const syncOnce = useCallback(async () => {
+    if (isClientPortalUser) return;
     if (!isOnline) return;
     if (pending <= 0) return;
     if (syncingRef.current) return;
@@ -156,13 +163,13 @@ export function OfflineSync() {
       setSyncing(false);
       syncingRef.current = false;
     }
-  }, [isOnline, pending, supabase, toast]);
+  }, [isClientPortalUser, isOnline, pending, supabase, toast]);
 
   useEffect(() => {
     void syncOnce();
   }, [syncOnce]);
 
-  useSharedPoll(() => syncOnce(), 30000, { enabled: isOnline && pending > 0 });
+  useSharedPoll(() => syncOnce(), 30000, { enabled: !isClientPortalUser && isOnline && pending > 0 });
 
   const syncOnceRef = useRef(syncOnce);
   useEffect(() => {
@@ -187,7 +194,7 @@ export function OfflineSync() {
   // connectivity is back, via the Background Sync API where available
   // (Chromium/Android). The online/interval flush remains the fallback.
   useEffect(() => {
-    if (pending <= 0) return;
+    if (isClientPortalUser || pending <= 0) return;
     if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
     if (typeof window === "undefined" || !("SyncManager" in window)) return;
     navigator.serviceWorker.ready
@@ -198,7 +205,7 @@ export function OfflineSync() {
         return sync?.register("flush-offline-queue");
       })
       .catch(() => {});
-  }, [pending]);
+  }, [isClientPortalUser, pending]);
 
   const handleRemoveReviewItem = (item: ReviewQueueItem) => {
     if (typeof window !== "undefined") {

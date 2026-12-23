@@ -6,6 +6,7 @@ import { normalizePermissions } from "@/lib/access-control"
 import { getAssignableRoleLimit, getAuthenticatedActor, hasCustomPermission, isDirector } from "@/lib/server-auth"
 import { ensureUniqueShiftNfcCode, hashShiftPin, normalizeShiftNfcCode } from "@/lib/shift-credentials"
 import { selectUserByNormalizedEmail } from "@/lib/users-email"
+import { escapeForIlike } from "@/lib/client-portal"
 
 const ALLOWED_EMAIL_DOMAINS = ["gmail.com", "hoseguridacr.com", "hoseguridad.com"]
 
@@ -37,19 +38,26 @@ export async function POST(request: Request) {
       shiftPin?: string
       shiftNfcCode?: string
       personnelRegistryId?: string
+      clientOperationName?: string
     }
 
     let name = (body.name ?? "").trim()
     const email = (body.email ?? "").trim().toLowerCase()
     const roleLevel = Number(body.role_level ?? 1)
     const status = (body.status ?? "Activo").trim() || "Activo"
-    const assigned = (body.assigned ?? "").trim()
     const temporaryPassword = (body.temporaryPassword ?? "").trim()
     const customPermissions = normalizePermissions(body.customPermissions)
+    const isClientPortalUser = customPermissions.includes("client_portal_access")
+    const assigned = isClientPortalUser ? "" : (body.assigned ?? "").trim()
+    const clientOperationName = String(body.clientOperationName ?? "").trim().toUpperCase()
     const shiftPin = String(body.shiftPin ?? "").replace(/\D/g, "")
     const shiftNfcCode = normalizeShiftNfcCode(body.shiftNfcCode)
     const personnelRegistryId = String(body.personnelRegistryId ?? "").trim()
     let registryPersonnelCode = ""
+
+    if (isClientPortalUser && personnelRegistryId) {
+      return NextResponse.json({ error: "Un usuario cliente no puede vincularse a un prerregistro operativo." }, { status: 400 })
+    }
 
     if (personnelRegistryId) {
       if (roleLevel !== 1) {
@@ -83,8 +91,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Nombre, correo y clave temporal son obligatorios." }, { status: 400 })
     }
 
-    if (!Number.isInteger(roleLevel) || roleLevel < 1 || roleLevel > 4) {
-      return NextResponse.json({ error: "role_level debe estar entre 1 y 4." }, { status: 400 })
+    if (!Number.isInteger(roleLevel) || roleLevel > 4 || (isClientPortalUser ? roleLevel !== 0 : roleLevel < 1)) {
+      return NextResponse.json({ error: "role_level no corresponde al perfil solicitado." }, { status: 400 })
     }
 
     const validation = validateStrongPassword(temporaryPassword)
@@ -101,11 +109,32 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Solo nivel 4 puede asignar permisos personalizados." }, { status: 403 })
     }
 
+    if (isClientPortalUser) {
+      const allowedClientPermissions = new Set(["restricted_access", "client_portal_access"])
+      if (roleLevel !== 0 || !isDirector(actor) || !customPermissions.includes("restricted_access") || customPermissions.some((permission) => !allowedClientPermissions.has(permission))) {
+        return NextResponse.json({ error: "El perfil cliente debe ser externo, restringido y creado por nivel 4." }, { status: 400 })
+      }
+      if (!clientOperationName) {
+        return NextResponse.json({ error: "Seleccione la operación que podrá consultar el cliente." }, { status: 400 })
+      }
+
+      const { data: clientOperationRows, error: clientOperationError } = await admin
+        .from("operation_catalog")
+        .select("id")
+        .ilike("operation_name", escapeForIlike(clientOperationName))
+        .eq("is_active", true)
+        .limit(1)
+
+      if (clientOperationError || !clientOperationRows?.length) {
+        return NextResponse.json({ error: "La operación cliente no existe o no tiene puestos activos." }, { status: 400 })
+      }
+    }
+
     if (shiftPin && (shiftPin.length < 4 || shiftPin.length > 8)) {
       return NextResponse.json({ error: "El PIN de relevo debe tener entre 4 y 8 dígitos." }, { status: 400 })
     }
 
-    if (roleLevel === 1) {
+    if (roleLevel === 1 && !isClientPortalUser) {
       const assignmentValidation = await validateL1Assignment(admin, assigned)
       if (!assignmentValidation.ok) {
         return NextResponse.json({ error: assignmentValidation.error }, { status: assignmentValidation.status })
@@ -113,7 +142,7 @@ export async function POST(request: Request) {
     }
 
     const domain = getDomain(email)
-    if (!ALLOWED_EMAIL_DOMAINS.includes(domain)) {
+    if (!isClientPortalUser && !ALLOWED_EMAIL_DOMAINS.includes(domain)) {
       return NextResponse.json({ error: "Dominio de correo no permitido." }, { status: 400 })
     }
 
@@ -264,6 +293,23 @@ export async function POST(request: Request) {
       }
     }
 
+    if (isClientPortalUser) {
+      const { error: clientAssignmentError } = await admin
+        .from("client_portal_assignments")
+        .upsert({
+          user_id: authUserId,
+          operation_name: clientOperationName,
+          is_active: true,
+          created_by_user_id: actor.userId,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: "user_id" })
+
+      if (clientAssignmentError) {
+        await rollbackPreregistration()
+        return NextResponse.json({ error: "No se pudo asignar la operación cliente; no se guardó el usuario." }, { status: 500 })
+      }
+    }
+
     await writeAuditEvent(admin, actor, {
       action: "personnel.user.created",
       resourceType: "user",
@@ -277,6 +323,7 @@ export async function POST(request: Request) {
         customPermissions,
         hasShiftCredentials: Boolean(shiftPin || shiftNfcCode),
         personnelRegistryId: personnelRegistryId || null,
+        clientOperationName: isClientPortalUser ? clientOperationName : null,
       },
     }, request)
 

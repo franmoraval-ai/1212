@@ -19,6 +19,10 @@ import { POST } from "@/app/api/ai/assistant/route"
 
 type QueryResult = { data?: unknown; error?: { message?: string } | null }
 
+function readOpenAiBody(value: Record<string, unknown> | null): Record<string, unknown> | null {
+  return value
+}
+
 function findSecurityEvent(calls: unknown[][], eventName: string) {
   for (const call of calls) {
     const serialized = String(call[0] ?? "")
@@ -240,7 +244,7 @@ describe("/api/ai/assistant", () => {
     }))
 
     const text = await response.text()
-    const systemMessage = ((openAiBody?.messages as Array<{ role: string; content: string }> | undefined) ?? []).find((message) => message.role === "system")?.content ?? ""
+    const systemMessage = ((readOpenAiBody(openAiBody)?.messages as Array<{ role: string; content: string }> | undefined) ?? []).find((message) => message.role === "system")?.content ?? ""
 
     expect(response.status).toBe(200)
     expect(text).toContain("Resumen listo")

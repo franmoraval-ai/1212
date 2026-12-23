@@ -26,13 +26,15 @@ vi.mock("@/lib/audit-log", () => ({
 
 import { DELETE, GET, POST } from "@/app/api/operation-catalog/route"
 
-function createAdminStub() {
+function createAdminStub(deleteError: { code?: string; message?: string } | null = null) {
   const inserts: Array<{ table: string; values: unknown }> = []
   const deletes: Array<{ table: string; column: string; value: unknown }> = []
+  const updates: Array<{ table: string; values: unknown; column: string; value: unknown }> = []
 
   return {
     inserts,
     deletes,
+    updates,
     client: {
       from(table: string) {
         return {
@@ -55,6 +57,14 @@ function createAdminStub() {
             return {
               eq(column: string, value: unknown) {
                 deletes.push({ table, column, value })
+                return Promise.resolve({ error: deleteError })
+              },
+            }
+          },
+          update(values: unknown) {
+            return {
+              eq(column: string, value: unknown) {
+                updates.push({ table, values, column, value })
                 return Promise.resolve({ error: null })
               },
             }
@@ -271,9 +281,65 @@ describe("/api/operation-catalog", () => {
       method: "DELETE",
       body: JSON.stringify({ id: "catalog-owned" }),
     }))
+    const body = await response.json()
 
     expect(response.status).toBe(200)
+    expect(body).toMatchObject({ ok: true, disposition: "deleted" })
     expect(admin.deletes).toContainEqual({ table: "operation_catalog", column: "id", value: "catalog-owned" })
+  })
+
+  it("archives a historically referenced post when L4 requests deletion", async () => {
+    const admin = createAdminStub({ code: "23503", message: "violates foreign key constraint" })
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: admin.client,
+      actor: { uid: "auth-l4", userId: "local-l4", email: "l4@demo.test", firstName: "Director", status: "Activo", assigned: null, roleLevel: 4, customPermissions: [] },
+      error: null,
+      status: 200,
+    })
+
+    const response = await DELETE(new Request("http://localhost/api/operation-catalog", {
+      method: "DELETE",
+      body: JSON.stringify({ id: "catalog-historical" }),
+    }))
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toMatchObject({ ok: true, disposition: "archived" })
+    expect(admin.updates).toContainEqual({
+      table: "operation_catalog",
+      values: { is_active: false },
+      column: "id",
+      value: "catalog-historical",
+    })
+    expect(writeAuditEventMock).toHaveBeenCalledWith(
+      admin.client,
+      expect.objectContaining({ roleLevel: 4 }),
+      expect.objectContaining({ action: "operations.catalog.archived", metadata: { reason: "historical_reference" } }),
+      expect.any(Request)
+    )
+  })
+
+  it("does not let L3 archive a historically referenced post", async () => {
+    const admin = createAdminStub({ code: "23503", message: "violates foreign key constraint" })
+    loadCommandOperationCatalogMock.mockResolvedValue({
+      rows: [{ id: "catalog-historical", operation_name: "BCR", client_name: "Casa Pavas", is_active: true }],
+      error: null,
+    })
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: admin.client,
+      actor: { uid: "auth-l3", userId: "local-l3", email: "l3@demo.test", firstName: "Gerente", status: "Activo", assigned: null, roleLevel: 3, customPermissions: [] },
+      error: null,
+      status: 200,
+    })
+
+    const response = await DELETE(new Request("http://localhost/api/operation-catalog", {
+      method: "DELETE",
+      body: JSON.stringify({ id: "catalog-historical" }),
+    }))
+
+    expect(response.status).toBe(409)
+    await expect(response.json()).resolves.toMatchObject({ error: "El puesto tiene historial y solo L4 puede archivarlo." })
+    expect(admin.updates).toEqual([])
   })
 
   it("prevents L3 from deleting a post outside their command", async () => {

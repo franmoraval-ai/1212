@@ -52,6 +52,7 @@ export default function InternalNotesPage() {
   const { enabled: stationModeEnabled, stationLabel, stationOperationName, stationPostName, activeOfficerName, openShiftDialog } = useStationShift()
   const { toast } = useToast()
   const isL1 = (appUser?.roleLevel ?? 1) === 1
+  const isL4 = (appUser?.roleLevel ?? 1) >= 4
   const canResolve = (appUser?.roleLevel ?? 1) >= 2
   const actingOfficerName = (stationModeEnabled ? String(activeOfficerName).trim() : "") || String(appUser?.firstName ?? appUser?.email ?? "").trim() || "OPERADOR"
   const { operations: operationCatalog, isLoading: isLoadingOperations } = useOperationCatalogData()
@@ -122,13 +123,14 @@ export default function InternalNotesPage() {
       return
     }
 
-    if (!effectivePostName.trim() || !detail.trim()) {
-      toast({ title: "Datos incompletos", description: "Puesto y detalle son obligatorios.", variant: "destructive" })
+    if (!effectiveOperationName.trim() || !effectivePostName.trim() || !detail.trim()) {
+      toast({ title: "Datos incompletos", description: "Operación, puesto y detalle son obligatorios.", variant: "destructive" })
       return
     }
 
     setIsSaving(true)
     const result = await mutateInternalNote("POST", {
+      operationName: effectiveOperationName.trim(),
       postName: effectivePostName.trim(),
       category,
       priority,
@@ -226,12 +228,12 @@ export default function InternalNotesPage() {
       toast({ title: "Sin permiso", description: "Solo L2-L4 pueden eliminar anotaciones.", variant: "destructive" })
       return
     }
-    if (status !== "resuelta") {
+    if (!isL4 && status !== "resuelta") {
       toast({ title: "Acción no permitida", description: "Solo se puede eliminar cuando esté resuelta.", variant: "destructive" })
       return
     }
 
-    const confirmed = window.confirm("¿Eliminar esta anotación resuelta? Esta acción no se puede deshacer.")
+    const confirmed = window.confirm("¿Eliminar esta novedad? Esta acción no se puede deshacer.")
     if (!confirmed) return
 
     const result = await mutateInternalNote("DELETE", { id: noteId })
@@ -242,8 +244,8 @@ export default function InternalNotesPage() {
     }
 
     toast({
-      title: "Anotación eliminada",
-      description: "Se eliminó la anotación resuelta.",
+      title: "Novedad eliminada",
+      description: "La novedad se eliminó correctamente.",
     })
     void reload(false)
   }
@@ -254,7 +256,7 @@ export default function InternalNotesPage() {
       return
     }
 
-    const { exportToPdf } = await import("@/lib/export-utils")
+    const { exportToPdf } = await import("@/lib/pdf-export-utils")
     const rows = sortedNotes.map((note) => {
       const status = String(note.status ?? "abierta") as NoteStatus
       const statusLabel = status === "resuelta" ? "Resuelta" : status === "en_proceso" ? "En proceso" : "Abierta"
@@ -487,7 +489,7 @@ export default function InternalNotesPage() {
                           <SelectItem value="resuelta">Resuelta</SelectItem>
                         </SelectContent>
                       </Select>
-                      {canResolve && status === "resuelta" ? (
+                      {canResolve && (isL4 || status === "resuelta") ? (
                         <Button
                           variant="destructive"
                           size="sm"

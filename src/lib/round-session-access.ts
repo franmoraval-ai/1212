@@ -6,6 +6,7 @@ type RoundSessionRow = {
   round_id: string | null
   officer_id: string | null
   supervisor_id: string | null
+  device_user_id: string | null
   status: string | null
 }
 
@@ -20,7 +21,7 @@ export async function getAuthorizedRoundSession(
 ) {
   const { data: session, error } = await admin
     .from("round_sessions")
-    .select("id, round_id, officer_id, supervisor_id, status")
+    .select("id, round_id, officer_id, supervisor_id, device_user_id, status")
     .eq("id", sessionId)
     .limit(1)
     .maybeSingle<RoundSessionRow>()
@@ -36,7 +37,8 @@ export async function getAuthorizedRoundSession(
   const actorTokens = new Set([normalize(actor.uid), normalize(actor.email)])
   const officerId = normalize(session.officer_id)
   const supervisorId = normalize(session.supervisor_id)
-  const isOwner = actorTokens.has(officerId) || actorTokens.has(supervisorId)
+  const deviceUserId = normalize(session.device_user_id)
+  const isOwner = actorTokens.has(officerId) || actorTokens.has(supervisorId) || actorTokens.has(deviceUserId)
   const canAccess = Number(actor.roleLevel ?? 0) >= 4 || isOwner
 
   if (!canAccess) {

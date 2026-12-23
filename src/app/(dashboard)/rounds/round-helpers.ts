@@ -15,6 +15,13 @@ export type RoundRow = {
   id: string
   name?: string
   post?: string
+  operationId?: string
+  operation_id?: string
+  operationCatalogId?: string
+  operation_catalog_id?: string
+  operationCatalog?: { id?: string; operationName?: string; operation_name?: string; clientName?: string; client_name?: string } | null
+  puestoBase?: string
+  puesto_base?: string
   status?: string
   frequency?: string
   instructions?: string | null
@@ -86,6 +93,8 @@ export type RoundSessionRow = {
   checkpoints_completed?: number
   lastScanAt?: string | Date | { toDate?: () => Date }
   last_scan_at?: string | Date | { toDate?: () => Date }
+  updatedAt?: string | Date | { toDate?: () => Date }
+  updated_at?: string | Date | { toDate?: () => Date }
 }
 
 export type CheckpointState = {
@@ -166,6 +175,46 @@ export type ApplyScanResult = {
 } | null
 
 export const MAX_ROUND_PHOTOS = 6
+
+export function isRoundActive(round: Pick<RoundRow, "status">) {
+  return ["activa", "active"].includes(String(round.status ?? "").trim().toLowerCase())
+}
+
+export function getRoundOperationLabel(round: RoundRow) {
+  const catalog = round.operationCatalog
+  return String(
+    catalog?.operationName
+    ?? catalog?.operation_name
+    ?? round.operationId
+    ?? round.operation_id
+    ?? ""
+  ).trim() || "Sin operación asignada"
+}
+
+export function groupRoundsByOperation(rounds: RoundRow[]) {
+  const groups = new Map<string, RoundRow[]>()
+  for (const round of rounds) {
+    const operationName = getRoundOperationLabel(round)
+    const current = groups.get(operationName) ?? []
+    current.push(round)
+    groups.set(operationName, current)
+  }
+
+  return Array.from(groups, ([operationName, items]) => ({
+    operationName,
+    activeCount: items.filter(isRoundActive).length,
+    inactiveCount: items.filter((round) => !isRoundActive(round)).length,
+    rounds: [...items].sort((left, right) => {
+      const statusDifference = Number(isRoundActive(right)) - Number(isRoundActive(left))
+      if (statusDifference) return statusDifference
+      return String(left.name ?? "").localeCompare(String(right.name ?? ""), "es", { sensitivity: "base" })
+    }),
+  })).sort((left, right) => {
+    if (left.operationName === "Sin operación asignada") return 1
+    if (right.operationName === "Sin operación asignada") return -1
+    return left.operationName.localeCompare(right.operationName, "es", { sensitivity: "base" })
+  })
+}
 
 export function normalizeRoundQr(value: string) {
   try {

@@ -76,6 +76,30 @@ async function readUserById(admin: { from: (table: string) => any }, id: string)
   }
 }
 
+async function resolveAuthUserId(
+  admin: { auth: { admin: { getUserById: (id: string) => Promise<any>; listUsers: (params: { page: number; perPage: number }) => Promise<any> } } },
+  profileId: string,
+  currentEmail: string
+) {
+  const direct = await admin.auth.admin.getUserById(profileId)
+  if (!direct.error && direct.data?.user?.id) return { id: String(direct.data.user.id), error: null }
+
+  const normalizedEmail = normalizeEmail(currentEmail)
+  if (!normalizedEmail) return { id: null, error: "La cuenta de acceso no tiene un correo asociado." }
+
+  for (let page = 1; page <= 100; page += 1) {
+    const result = await admin.auth.admin.listUsers({ page, perPage: 1000 })
+    if (result.error) return { id: null, error: "No se pudo localizar la cuenta de acceso." }
+
+    const users = Array.isArray(result.data?.users) ? result.data.users : []
+    const match = users.find((user: { email?: string | null }) => normalizeEmail(user.email) === normalizedEmail)
+    if (match?.id) return { id: String(match.id), error: null }
+    if (users.length < 1000) break
+  }
+
+  return { id: null, error: "No existe una cuenta de acceso asociada al correo actual." }
+}
+
 export async function PATCH(request: Request) {
   const { admin, actor, error, status } = await getAuthenticatedActor(request)
   if (!admin || !actor) {
@@ -104,6 +128,7 @@ export async function PATCH(request: Request) {
 
     const updates: Record<string, unknown> = {}
     let nextRoleLevel = Number(current.row.role_level ?? 1)
+    let updatedAuthUserId: string | null = null
 
     if (body.roleLevel !== undefined) {
       const roleLevel = normalizeRoleLevel(body.roleLevel)
@@ -178,7 +203,12 @@ export async function PATCH(request: Request) {
         return NextResponse.json({ error: "Ese correo ya está en uso por otro usuario." }, { status: 409 })
       }
 
-      const { error: authUpdateError } = await admin.auth.admin.updateUserById(id, {
+      const authUser = await resolveAuthUserId(admin, id, normalizeEmail(current.row.email))
+      if (!authUser.id) {
+        return NextResponse.json({ error: authUser.error }, { status: 404 })
+      }
+
+      const { error: authUpdateError } = await admin.auth.admin.updateUserById(authUser.id, {
         email: nextEmail,
         email_confirm: true,
       })
@@ -190,6 +220,7 @@ export async function PATCH(request: Request) {
         )
       }
 
+      updatedAuthUserId = authUser.id
       updates.email = nextEmail
     }
 
@@ -203,9 +234,9 @@ export async function PATCH(request: Request) {
       .eq("id", id)
 
     if (updateError) {
-      if (updates.email && current.row.email) {
+      if (updates.email && current.row.email && updatedAuthUserId) {
         // Keep auth + profile email in sync: revert the auth email change since the profile write failed.
-        await admin.auth.admin.updateUserById(id, { email: current.row.email }).catch(() => undefined)
+        await admin.auth.admin.updateUserById(updatedAuthUserId, { email: current.row.email }).catch(() => undefined)
       }
       if (isManagerHierarchySchemaMissing(String(updateError.message ?? ""))) {
         return NextResponse.json({ error: "Aplique la migración supabase/add_user_manager_hierarchy.sql antes de usar jerarquía L3." }, { status: 503 })
@@ -273,13 +304,32 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: "Usuario no encontrado." }, { status: 404 })
     }
 
+    const authUser = await resolveAuthUserId(admin, id, normalizeEmail(current.row.email))
+    if (!authUser.id) {
+      return NextResponse.json({ error: authUser.error }, { status: 409 })
+    }
+
+    const { error: disableError } = await admin
+      .from("users")
+      .update({ status: "Inactivo" })
+      .eq("id", id)
+    if (disableError) {
+      return NextResponse.json({ error: "No se pudo desactivar el perfil antes de eliminar la cuenta." }, { status: 500 })
+    }
+
+    const { error: authDeleteError } = await admin.auth.admin.deleteUser(authUser.id)
+    if (authDeleteError) {
+      await admin.from("users").update({ status: current.row.status ?? "Activo" }).eq("id", id)
+      return NextResponse.json({ error: "No se pudo eliminar la cuenta de acceso. El perfil fue restaurado." }, { status: 500 })
+    }
+
     const { error: deleteError } = await admin
       .from("users")
       .delete()
       .eq("id", id)
 
     if (deleteError) {
-      return NextResponse.json({ error: String(deleteError.message ?? "No se pudo eliminar el usuario.") }, { status: 500 })
+      return NextResponse.json({ error: "La cuenta de acceso fue eliminada, pero el perfil local quedó inactivo y requiere conciliación." }, { status: 503 })
     }
 
     await writeAuditEvent(admin, actor, {

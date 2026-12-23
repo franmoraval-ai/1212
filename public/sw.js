@@ -1,41 +1,34 @@
-const CACHE_NAME = "ho-seguridad-v8-mobile";
-const APP_SHELL = ["/", "/login", "/overview", "/manifest.webmanifest"];
-const DASHBOARD_ROUTES = ["/rounds", "/supervision", "/station", "/incidents/report", "/shift-book", "/map"];
+const STATIC_CACHE_NAME = "ho-seguridad-static-v11";
+const APP_CACHE_PREFIX = "ho-seguridad-";
+const PUBLIC_STATIC_ASSETS = ["/manifest.webmanifest", "/brand-logo.png", "/icons/icon-192.png", "/icons/icon-512.png"];
+
+function clearAuthenticatedCaches() {
+  return caches.keys().then((keys) => Promise.all(
+    keys
+      .filter((key) => key.startsWith(APP_CACHE_PREFIX) && key !== STATIC_CACHE_NAME)
+      .map((key) => caches.delete(key))
+  ));
+}
+
+function offlineNavigationResponse() {
+  return new Response(
+    "<!doctype html><html lang=\"es\"><meta charset=\"utf-8\"><title>Sin conexión</title><body><h1>Sin conexión</h1><p>Conéctese para abrir esta pantalla.</p></body></html>",
+    { status: 503, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } }
+  );
+}
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
+  event.waitUntil(caches.open(STATIC_CACHE_NAME).then((cache) => cache.addAll(PUBLIC_STATIC_ASSETS)));
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
-    )
-  );
+  event.waitUntil(clearAuthenticatedCaches());
   self.clients.claim();
 });
 
-// Prefetch key dashboard routes after login so they work offline.
 self.addEventListener("message", (event) => {
-  if (event.data && event.data.type === "PREFETCH_DASHBOARD") {
-    event.waitUntil(
-      caches.open(CACHE_NAME).then((cache) =>
-        Promise.all(
-          DASHBOARD_ROUTES.map((route) =>
-            cache.match(route).then((existing) => {
-              if (existing) return; // already cached
-              return fetch(route, { credentials: "include" })
-                .then((response) => {
-                  if (response.ok) cache.put(route, response);
-                })
-                .catch(() => {}); // ignore fetch failures
-            })
-          )
-        )
-      )
-    );
-  }
+  if (event.data?.type === "CLEAR_AUTH_CACHE") event.waitUntil(clearAuthenticatedCaches());
 });
 
 // Background Sync: when connectivity returns, wake any open client so it can
@@ -74,10 +67,9 @@ self.addEventListener("push", (event) => {
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
-// Al tocar la notificación: enfocar una pestaña abierta o abrir la ruta destino.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || "/";
+  const targetUrl = event.notification.data?.url || "/";
 
   event.waitUntil(
     self.clients.matchAll({ includeUncontrolled: true, type: "window" }).then((clients) => {
@@ -87,10 +79,7 @@ self.addEventListener("notificationclick", (event) => {
           return client.focus();
         }
       }
-      if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
-      }
-      return undefined;
+      return self.clients.openWindow ? self.clients.openWindow(targetUrl) : undefined;
     })
   );
 });
@@ -102,31 +91,24 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) return;
 
+  // Never cache or replay document responses: they can be personalized by session.
   if (event.request.mode === "navigate") {
-    event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          return response;
-        })
-        .catch(() => caches.match(event.request).then((cached) => cached || caches.match("/")))
-    );
+    event.respondWith(fetch(event.request).catch(() => offlineNavigationResponse()));
     return;
   }
 
-  const isStaticAsset = ["script", "style", "image", "font"].includes(event.request.destination);
+  const isStaticAsset = ["script", "style", "image", "font"].includes(event.request.destination)
+    || PUBLIC_STATIC_ASSETS.includes(url.pathname);
   if (!isStaticAsset) return;
 
   event.respondWith(
-    caches.match(event.request).then((cached) => {
+    caches.open(STATIC_CACHE_NAME).then((cache) => cache.match(event.request).then((cached) => {
       if (cached) return cached;
       return fetch(event.request).then((response) => {
         if (!response || response.status !== 200 || response.type !== "basic") return response;
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        cache.put(event.request, response.clone());
         return response;
       });
-    })
+    }))
   );
 });

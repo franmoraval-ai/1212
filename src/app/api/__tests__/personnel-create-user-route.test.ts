@@ -26,6 +26,7 @@ import { POST } from "@/app/api/personnel/create-user/route"
 function createAdminStub() {
   const insertedUsers: Array<Record<string, unknown>> = []
   const authorizationUpserts: unknown[] = []
+  const clientAssignmentUpserts: unknown[] = []
   let registryRead = 0
   const authCreateUser = vi.fn().mockResolvedValue({ data: { user: { id: "auth-new" } }, error: null })
   const authDeleteUser = vi.fn().mockResolvedValue({ error: null })
@@ -33,6 +34,25 @@ function createAdminStub() {
   const admin = {
     auth: { admin: { createUser: authCreateUser, deleteUser: authDeleteUser } },
     from(table: string) {
+      if (table === "operation_catalog") {
+        const builder = {
+          select() { return builder },
+          ilike() { return builder },
+          eq() { return builder },
+          limit() { return Promise.resolve({ data: [{ id: "catalog-client" }], error: null }) },
+        }
+        return builder
+      }
+
+      if (table === "client_portal_assignments") {
+        return {
+          upsert(values: unknown) {
+            clientAssignmentUpserts.push(values)
+            return Promise.resolve({ error: null })
+          },
+        }
+      }
+
       if (table === "personnel_registry") {
         const builder = {
           select() { return builder },
@@ -89,7 +109,7 @@ function createAdminStub() {
     },
   }
 
-  return { admin, insertedUsers, authorizationUpserts, authCreateUser, authDeleteUser }
+  return { admin, insertedUsers, authorizationUpserts, clientAssignmentUpserts, authCreateUser, authDeleteUser }
 }
 
 function createRequest(overrides: Record<string, unknown> = {}) {
@@ -160,5 +180,40 @@ describe("/api/personnel/create-user preregistration completion", () => {
 
     expect(response.status).toBe(400)
     expect(stub.authCreateUser).not.toHaveBeenCalled()
+  })
+
+  it("creates a role-0 external client scoped to one operation", async () => {
+    const stub = createAdminStub()
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: stub.admin,
+      actor: { userId: "director", roleLevel: 4, customPermissions: [] },
+      error: null,
+      status: 200,
+    })
+
+    const response = await POST(createRequest({
+      name: "Cliente ACME",
+      email: "auditoria@acme.example",
+      role_level: 0,
+      assigned: "OPERACION ACME | PUESTO NORTE",
+      personnelRegistryId: "",
+      customPermissions: ["restricted_access", "client_portal_access"],
+      clientOperationName: "OPERACION ACME",
+    }))
+
+    expect(response.status).toBe(200)
+    expect(validateL1AssignmentMock).not.toHaveBeenCalled()
+    expect(stub.insertedUsers).toContainEqual(expect.objectContaining({
+      role_level: 0,
+      assigned: "",
+      custom_permissions: ["restricted_access", "client_portal_access"],
+    }))
+    expect(stub.clientAssignmentUpserts).toContainEqual(expect.objectContaining({
+      user_id: "auth-new",
+      operation_name: "OPERACION ACME",
+      is_active: true,
+      created_by_user_id: "director",
+    }))
+    expect(stub.authorizationUpserts).toEqual([])
   })
 })

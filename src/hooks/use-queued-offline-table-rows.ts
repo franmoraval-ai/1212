@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { getQueuedOfflineMutationsByTable, OFFLINE_MUTATIONS_CHANGED_EVENT, type OfflineMutation } from "@/lib/offline-mutations"
 import { useSharedPoll } from "./use-shared-poll"
 
@@ -33,8 +33,13 @@ export function useQueuedOfflineTableRows<TPayload extends Record<string, unknow
 
   useSharedPoll(notifyRowsChanged, refreshIntervalMs)
 
-  void version
-  const rows = mapRows(getQueuedOfflineMutationsByTable<TPayload>(table))
+  const rows = useMemo(
+    () => {
+      void version
+      return mapRows(getQueuedOfflineMutationsByTable<TPayload>(table))
+    },
+    [mapRows, table, version]
+  )
 
   return rows
 }

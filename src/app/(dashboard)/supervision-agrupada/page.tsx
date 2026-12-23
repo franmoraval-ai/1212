@@ -856,7 +856,7 @@ export default function SupervisionAgrupadaPage() {
   const handleExportGroupedExcel = async () => {
     if (isExportingExcel) return
     setIsExportingExcel(true)
-    const { exportToExcel } = await import("@/lib/export-utils")
+    const { exportToExcel } = await import("@/lib/excel-export-utils")
     try {
       const rowsData = await fetchDetailedRowsByIds(filtered.map((r) => r.id))
       const rows = rowsData.map((r) => {
@@ -868,7 +868,7 @@ export default function SupervisionAgrupadaPage() {
         operacion: r.operationName || "—",
         tipo: r.type || "—",
         oficial: r.officerName || "—",
-        supervisor: r.supervisorId || "—",
+        supervisor: getSupervisorLabel(String(r.supervisorId ?? "")),
         cedula: r.idNumber || "—",
         telefono: r.officerPhone || "—",
         puesto: r.reviewPost || "—",
@@ -953,7 +953,7 @@ export default function SupervisionAgrupadaPage() {
   const handleExportDetailedPdf = async () => {
     if (isExportingPdf) return
     setIsExportingPdf(true)
-    const { exportToPdf } = await import("@/lib/export-utils")
+    const { exportToPdf } = await import("@/lib/pdf-export-utils")
     try {
       const rowsData = await fetchDetailedRowsByIds(filtered.map((r) => r.id))
 
@@ -966,7 +966,7 @@ export default function SupervisionAgrupadaPage() {
           getSupervisionReportCode(report),
           formatSupervisionExportDateTime(r.createdAt),
           `${String(r.operationName || "—")}\n${String(r.reviewPost || "—")}\n${String(r.type || "—")}`,
-          `${String(r.officerName || "—")}\nSupervisor:${String(r.supervisorId || "—")}\nID:${String(r.idNumber || "—")}\nTEL:${String(r.officerPhone || "—")}`,
+          `${String(r.officerName || "—")}\nSupervisor:${getSupervisorLabel(String(r.supervisorId ?? ""))}\nID:${String(r.idNumber || "—")}\nTEL:${String(r.officerPhone || "—")}`,
           `${getExecutiveResult(report)}\nEstado: ${getSupervisionStatusLabel(r.status)}\nCumplimiento: ${score.pct}% (${score.passed}/${score.total})`,
           `GPS: ${getSupervisionGpsText(report)}\nRiesgo: ${geo.label}\nVelocidad: ${geo.speedText}`,
           `U:${formatSupervisionYesNo((r.checklist as Record<string, unknown> | undefined)?.uniform)} E:${formatSupervisionYesNo((r.checklist as Record<string, unknown> | undefined)?.equipment)} P:${formatSupervisionYesNo((r.checklist as Record<string, unknown> | undefined)?.punctuality)} S:${formatSupervisionYesNo((r.checklist as Record<string, unknown> | undefined)?.service)}\nJustif: ${getSupervisionChecklistReasonSummary(report)}`,
@@ -998,7 +998,7 @@ export default function SupervisionAgrupadaPage() {
   const handleExportRoundsExcel = async () => {
     if (isExportingExcel) return
     setIsExportingExcel(true)
-    const { exportToExcel } = await import("@/lib/export-utils")
+    const { exportToExcel } = await import("@/lib/excel-export-utils")
     try {
       const detailedRows = await fetchDetailedRoundRowsByIds(filteredRoundReports.map((row) => String(row.id ?? "")))
       const detailedById = new Map(detailedRows.map((row) => [String(row.id ?? ""), row]))
@@ -1069,7 +1069,7 @@ export default function SupervisionAgrupadaPage() {
   const handleExportRoundsPdf = async () => {
     if (isExportingPdf) return
     setIsExportingPdf(true)
-    const { exportToPdf } = await import("@/lib/export-utils")
+    const { exportToPdf } = await import("@/lib/pdf-export-utils")
     try {
       const detailedRows = await fetchDetailedRoundRowsByIds(filteredRoundReports.map((row) => String(row.id ?? "")))
       const detailedById = new Map(detailedRows.map((row) => [String(row.id ?? ""), row]))

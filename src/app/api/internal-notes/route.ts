@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto"
 import { NextResponse } from "next/server"
 import { loadManagedTeamScope, matchesActorOrManagedUser } from "@/lib/manager-hierarchy"
 import { getAuthenticatedActor } from "@/lib/server-auth"
 import { stationMatchesAssigned } from "@/lib/stations"
 import { canAlertOfficer } from "@/lib/push-authorization"
 import { isPushConfigured, sendPushToUserIds } from "@/lib/push-server"
+import { buildInternalNoteWhatsappMessage } from "@/lib/internal-note-whatsapp"
 import { notifyStationManagers } from "@/lib/whatsapp-station-notify"
 
 const INTERNAL_NOTES_SLA_HOURS = Math.max(1, Number(process.env.NEXT_PUBLIC_INTERNAL_NOTES_SLA_HOURS ?? 24))
@@ -28,8 +30,20 @@ type InternalNoteRow = {
   resolved_at?: string | null
 }
 
+type WhatsappInboundActionRow = {
+  id?: string | null
+  entity_id?: string | null
+  user_id?: string | null
+  action?: string | null
+  status?: string | null
+  error?: string | null
+  created_at?: string | null
+  processed_at?: string | null
+}
+
 type InternalNoteMutationBody = {
   id?: unknown
+  operationName?: unknown
   postName?: unknown
   category?: unknown
   priority?: unknown
@@ -80,6 +94,11 @@ function resolveInternalNotesLimit(url: URL) {
   const parsed = Number.parseInt(raw, 10)
   if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_INTERNAL_NOTES_LIMIT
   return Math.min(parsed, MAX_INTERNAL_NOTES_LIMIT)
+}
+
+function isMissingWhatsappActionsTable(error: { code?: string; message?: string } | null) {
+  const message = String(error?.message ?? "").toLowerCase()
+  return error?.code === "42P01" || error?.code === "PGRST205" || message.includes("whatsapp_inbound_actions") && message.includes("not find")
 }
 
 function canViewInternalNote(
@@ -138,6 +157,76 @@ export async function GET(request: Request) {
     const notes = noteRows
       .filter((note) => canViewInternalNote(actor, managedTeamScope, note))
       .map((note) => normalizeInternalNote(note))
+
+    const whatsappResponsesByNote = new Map<string, Array<{
+      id: string
+      action: string
+      status: string
+      userName: string
+      roleLevel: number | null
+      createdAt: string | null
+      processedAt: string | null
+      error: string
+    }>>()
+    const noteIds = notes.map((note) => note.id).filter(Boolean)
+    if (noteIds.length > 0) {
+      const { data: actionData, error: actionsError } = await admin
+        .from("whatsapp_inbound_actions")
+        .select("id,entity_id,user_id,action,status,error,created_at,processed_at")
+        .eq("entity_type", "internal_note")
+        .in("entity_id", noteIds)
+        .order("created_at", { ascending: false })
+
+      if (actionsError && !isMissingWhatsappActionsTable(actionsError)) {
+        return NextResponse.json({ error: "No se pudieron cargar las respuestas de WhatsApp." }, { status: 500 })
+      }
+
+      const actionRows = (Array.isArray(actionData) ? actionData : []) as unknown as WhatsappInboundActionRow[]
+      const actionUserIds = Array.from(new Set(actionRows.map((row) => String(row.user_id ?? "")).filter(Boolean)))
+      const usersById = new Map<string, { name: string; roleLevel: number | null }>()
+      if (actionUserIds.length > 0) {
+        const { data: actionUsers, error: actionUsersError } = await admin
+          .from("users")
+          .select("id,first_name,email,role_level")
+          .in("id", actionUserIds)
+
+        if (actionUsersError) {
+          return NextResponse.json({ error: "No se pudieron identificar las respuestas de WhatsApp." }, { status: 500 })
+        }
+
+        for (const user of (actionUsers ?? []) as Array<Record<string, unknown>>) {
+          const id = String(user.id ?? "")
+          if (!id) continue
+          usersById.set(id, {
+            name: String(user.first_name ?? user.email ?? "Usuario").trim(),
+            roleLevel: Number.isFinite(Number(user.role_level)) ? Number(user.role_level) : null,
+          })
+        }
+      }
+
+      for (const action of actionRows) {
+        const noteId = String(action.entity_id ?? "")
+        if (!noteId) continue
+        const user = usersById.get(String(action.user_id ?? ""))
+        const responses = whatsappResponsesByNote.get(noteId) ?? []
+        responses.push({
+          id: String(action.id ?? ""),
+          action: String(action.action ?? ""),
+          status: String(action.status ?? ""),
+          userName: user?.name ?? "Sin identificar",
+          roleLevel: user?.roleLevel ?? null,
+          createdAt: action.created_at ?? null,
+          processedAt: action.processed_at ?? null,
+          error: String(action.error ?? ""),
+        })
+        whatsappResponsesByNote.set(noteId, responses)
+      }
+    }
+
+    const notesWithWhatsappResponses = notes.map((note) => ({
+      ...note,
+      whatsappResponses: whatsappResponsesByNote.get(note.id) ?? [],
+    }))
     const openCount = notes.filter((note) => String(note.status ?? "abierta") !== "resuelta").length
     const overdueCount = notes.filter((note) => isOverdue(note.createdAt, note.status)).length
     let assignees: Array<{ id: string; name: string; roleLevel: number; assigned: string }> = []
@@ -168,7 +257,7 @@ export async function GET(request: Request) {
     }
 
     return NextResponse.json({
-      notes,
+      notes: notesWithWhatsappResponses,
       openCount,
       overdueCount,
       assignees,
@@ -267,7 +356,8 @@ export async function POST(request: Request) {
 
   try {
     const body = (await request.json()) as InternalNoteMutationBody
-    const row = buildInternalNoteInsertRow(body, actor)
+    const noteId = randomUUID()
+    const row = { id: noteId, ...buildInternalNoteInsertRow(body, actor) }
 
     if (!normalizeText(row.post_name) || !normalizeText(row.detail)) {
       return NextResponse.json({ error: "Puesto y detalle son obligatorios." }, { status: 400 })
@@ -279,9 +369,15 @@ export async function POST(request: Request) {
     }
 
     await notifyStationManagers(admin, {
+      operationName: normalizeText(body.operationName),
       postName: String(row.post_name ?? ""),
-      message: `Nueva novedad interna (${row.category}, prioridad ${row.priority}) en ${row.post_name}: ${String(row.detail ?? "").slice(0, 200)}`,
-      context: "internal-note:new",
+      message: buildInternalNoteWhatsappMessage({
+        postName: String(row.post_name ?? ""),
+        category: String(row.category ?? ""),
+        priority: String(row.priority ?? ""),
+        detail: String(row.detail ?? ""),
+      }),
+      context: `internal-note:new:${noteId}`,
       metadata: {
         supervisorName: actor.firstName || actor.email,
         site: String(row.post_name ?? ""),
@@ -423,7 +519,7 @@ export async function DELETE(request: Request) {
     }
 
     const currentStatus = String(current.row.status ?? "abierta").trim().toLowerCase()
-    if (currentStatus !== "resuelta") {
+    if (Number(actor.roleLevel ?? 0) < 4 && currentStatus !== "resuelta") {
       return NextResponse.json({ error: "Solo se puede eliminar una novedad interna resuelta." }, { status: 400 })
     }
 

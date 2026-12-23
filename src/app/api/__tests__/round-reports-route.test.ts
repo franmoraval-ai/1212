@@ -1,14 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const { getAuthenticatedActorMock, isDirectorMock } = vi.hoisted(() => ({
+const { getAuthenticatedActorMock, isDirectorMock, isOfficerAuthorizedForStationMock, loadStationProfileForStationMock, validateStationDeviceMock, loadActiveStationShiftMock } = vi.hoisted(() => ({
   getAuthenticatedActorMock: vi.fn(),
   isDirectorMock: vi.fn((actor: { roleLevel?: number } | null) => Number(actor?.roleLevel ?? 0) >= 4),
+  isOfficerAuthorizedForStationMock: vi.fn(),
+  loadStationProfileForStationMock: vi.fn(),
+  validateStationDeviceMock: vi.fn(),
+  loadActiveStationShiftMock: vi.fn(),
 }))
 
 vi.mock("@/lib/server-auth", () => ({
   getAuthenticatedActor: getAuthenticatedActorMock,
   isDirector: isDirectorMock,
 }))
+
+vi.mock("@/lib/station-officer-authorizations", () => ({ isOfficerAuthorizedForStation: isOfficerAuthorizedForStationMock }))
+vi.mock("@/lib/station-profiles", () => ({
+  loadStationProfileForStation: loadStationProfileForStationMock,
+  isStationProfilesSchemaMissing: () => false,
+}))
+vi.mock("@/lib/station-devices", () => ({ validateStationDevice: validateStationDeviceMock }))
+vi.mock("@/lib/active-station-shift", () => ({ loadActiveStationShift: loadActiveStationShiftMock }))
 
 import { DELETE, PATCH, POST } from "@/app/api/round-reports/route"
 
@@ -58,9 +70,13 @@ function createAdminStub() {
 describe("/api/round-reports", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    isOfficerAuthorizedForStationMock.mockResolvedValue({ ok: true, isAuthorized: true, source: "catalog" })
+    loadStationProfileForStationMock.mockResolvedValue({ ok: true, error: null, record: { operationCatalogId: "catalog-1", isEnabled: true, catalogIsActive: true } })
+    validateStationDeviceMock.mockResolvedValue({ ok: true, status: 200, error: null, device: { id: "device-1" } })
+    loadActiveStationShiftMock.mockResolvedValue({ shift: { id: "shift-1", officerUserId: "officer-1", officerName: "Oficial Uno", stationDeviceId: "device-1" }, error: null })
   })
 
-  it("stamps actor uid on insert", async () => {
+  it("stamps the active shift officer on an L1 insert", async () => {
     const admin = createAdminStub()
     getAuthenticatedActorMock.mockResolvedValue({
       admin: admin.client,
@@ -81,7 +97,7 @@ describe("/api/round-reports", () => {
     const response = await POST(new Request("http://localhost/api/round-reports", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: "report-1", round_name: "Ronda Norte", post_name: "Casa Pavas", officer_id: "tampered" }),
+      body: JSON.stringify({ id: "report-1", round_name: "Ronda Norte", post_name: "Casa Pavas", attendance_log_id: "shift-1", officer_id: "tampered" }),
     }))
     const body = await response.json()
 
@@ -90,7 +106,14 @@ describe("/api/round-reports", () => {
     expect(admin.inserts).toEqual([
       expect.objectContaining({
         table: "round_reports",
-        values: expect.objectContaining({ officer_id: "auth-l1", round_name: "Ronda Norte" }),
+        values: expect.objectContaining({
+          officer_id: "officer-1",
+          officer_name: "Oficial Uno",
+          attendance_log_id: "shift-1",
+          station_device_id: "device-1",
+          device_user_id: "auth-l1",
+          round_name: "Ronda Norte",
+        }),
       }),
     ])
   })

@@ -46,8 +46,9 @@ as $$
     select u.role_level
     from public.users u
     where lower(coalesce(u.email, '')) = app_private.app_current_email()
+      and lower(trim(coalesce(u.status, ''))) in ('active', 'activo')
     limit 1
-  ), 1);
+  ), 0);
 $$;
 
 create or replace function app_private.app_current_permissions()
@@ -61,6 +62,7 @@ as $$
     select u.custom_permissions
     from public.users u
     where lower(coalesce(u.email, '')) = app_private.app_current_email()
+      and lower(trim(coalesce(u.status, ''))) in ('active', 'activo')
     limit 1
   ), '{}'::text[]);
 $$;
@@ -77,7 +79,7 @@ as $$
     from public.users u
     where lower(coalesce(u.email, '')) = app_private.app_current_email()
     limit 1
-  ), 'active')));
+  ), 'inactive')));
 $$;
 
 create or replace function app_private.app_is_active_user()
@@ -150,6 +152,7 @@ as $$
       app_private.app_normalize_scope_text(split_part(coalesce(u.assigned, ''), '|', 2)) as post_scope
     from public.users u
     where lower(coalesce(u.email, '')) = app_private.app_current_email()
+      and lower(trim(coalesce(u.status, ''))) in ('active', 'activo')
     limit 1
   ),
   candidate as (

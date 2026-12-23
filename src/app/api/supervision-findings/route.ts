@@ -399,3 +399,43 @@ export async function PATCH(request: Request) {
   }, request)
   return NextResponse.json({ ok: true })
 }
+
+export async function DELETE(request: Request) {
+  const { admin, actor, error, status } = await getAuthenticatedActor(request)
+  if (!actor || !admin) {
+    return NextResponse.json({ error: error ?? "No autenticado." }, { status })
+  }
+  if (!isDirector(actor)) {
+    return NextResponse.json({ error: "Solo L4 puede eliminar hallazgos." }, { status: 403 })
+  }
+
+  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+  const findingId = normalizeText(body.finding_id)
+  if (!findingId) {
+    return NextResponse.json({ error: "Falta el hallazgo." }, { status: 400 })
+  }
+
+  const context = await loadFindingContext(admin, findingId)
+  if (context.error) {
+    return NextResponse.json({ error: "No se pudo validar el hallazgo." }, { status: 500 })
+  }
+  if (!context.finding) {
+    return NextResponse.json({ error: "Hallazgo no encontrado." }, { status: 404 })
+  }
+
+  const { error: deleteError } = await admin
+    .from("supervision_findings")
+    .delete()
+    .eq("id", findingId)
+  if (deleteError) {
+    return NextResponse.json({ error: "No se pudo eliminar el hallazgo." }, { status: 500 })
+  }
+
+  await writeAuditEvent(admin, actor, {
+    action: "supervision_finding.deleted",
+    resourceType: "supervision_finding",
+    resourceId: findingId,
+    metadata: { supervisionId: normalizeText(context.finding.supervision_id) },
+  }, request)
+  return NextResponse.json({ ok: true })
+}

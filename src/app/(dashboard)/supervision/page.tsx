@@ -23,6 +23,8 @@ import {
   Search,
   ChevronsUpDown,
   Check,
+  MessageCircle,
+  Send,
 } from "lucide-react"
 import { useSupervisionContext } from "@/hooks/use-supervision-context"
 import { useSupabase, useUser } from "@/supabase"
@@ -56,16 +58,21 @@ import {
   getSupervisionGpsText, getSupervisionGeoRiskSummary,
   getSupervisionEvidenceSummary, getSupervisionExecutiveSummary,
   buildSupervisionPhotoFileName, parseSupervisionGps,
-  buildSupervisionV2Checklist,
+  buildSingleSupervisionPdfData, buildSupervisionV2Checklist,
   matchesSupervisionOfficerSearch,
   type SupervisionChecklistEntry,
   type SupervisionChecklistStatus,
 } from "./supervision-helpers"
-
 const TacticalMap = dynamic(
   () => import("@/components/ui/tactical-map").then((m) => m.TacticalMap),
   { ssr: false }
 )
+const SupervisionHistory = dynamic(
+  () => import("./supervision-history").then((m) => m.SupervisionHistory),
+  { ssr: false }
+)
+
+const SUPERVISION_RENDER_PAGE_SIZE = 50
 
 const contradictoryNoveltyObservations = new Set([
   "sin novedad",
@@ -106,6 +113,13 @@ function createInitialChecklistEntries(): Record<SupervisionChecklistKey, Superv
   }])) as Record<SupervisionChecklistKey, SupervisionChecklistEntry>
 }
 
+type WhatsappRecipient = {
+  id: string
+  firstName: string
+  roleLevel: number
+  whatsappPhoneLast4: string
+}
+
 export default function SupervisionPage() {
   const { supabase, user } = useSupabase()
   const { isUserLoading } = useUser()
@@ -143,43 +157,24 @@ export default function SupervisionPage() {
   const [preregisterOfficerPhone, setPreregisterOfficerPhone] = useState("")
   const [officerSearchOpen, setOfficerSearchOpen] = useState(false)
   const [officerSearch, setOfficerSearch] = useState("")
+  const [whatsappOpen, setWhatsappOpen] = useState(false)
+  const [whatsappReport, setWhatsappReport] = useState<Record<string, unknown> | null>(null)
+  const [whatsappRecipientId, setWhatsappRecipientId] = useState("")
+  const [whatsappRecipients, setWhatsappRecipients] = useState<WhatsappRecipient[]>([])
+  const [whatsappRecipientsLoading, setWhatsappRecipientsLoading] = useState(false)
+  const [isSendingWhatsapp, setIsSendingWhatsapp] = useState(false)
+  const [visibleReportsLimit, setVisibleReportsLimit] = useState(SUPERVISION_RENDER_PAGE_SIZE)
   const prefillAppliedRef = useRef(false)
   const contextErrorShownRef = useRef(false)
   const saveLockRef = useRef(false)
+  const draftPayloadRef = useRef<unknown>(null)
   const roleLevel = Number(user?.roleLevel ?? 1)
   const canEditSupervisionRecords = roleLevel >= 4
   const canEditSupervisionStatusNotes = roleLevel >= 2
   const canGenerateAiSummary = roleLevel >= 3
+  const canSendSupervisionWhatsapp = roleLevel >= 2
   const draftStorageKey = useMemo(() => getSupervisionDraftStorageKey(user), [user])
 
-  const supervisionListSelect = useMemo(
-    () =>
-      [
-        "id",
-        "created_at",
-        "operation_name",
-        "officer_name",
-        "type",
-        "id_number",
-        "officer_phone",
-        "weapon_model",
-        "weapon_serial",
-        "review_post",
-        "lugar",
-        "gps",
-        "photos",
-        "evidence_bundle",
-        "geo_risk",
-        "checklist",
-        "checklist_reasons",
-        "property_details",
-        "observations",
-        "status",
-        "supervisor_id",
-      ].join(","),
-    []
-  )
-  
   const [formData, setFormData] = useState({
     operationName: "",
     officerRegistryId: "",
@@ -208,8 +203,11 @@ export default function SupervisionPage() {
     weaponsCatalog,
     officerDirectory,
     reportsLoading,
+    loadingMoreReports,
+    hasMoreReports,
     error: supervisionContextError,
     reload,
+    loadMoreReports,
     addOptimisticReport,
   } = useSupervisionContext()
 
@@ -370,6 +368,27 @@ export default function SupervisionPage() {
     return []
   }, [roleLevel, sourceReports, user])
 
+  const renderedReports = useMemo(
+    () => visibleReports.slice(0, visibleReportsLimit),
+    [visibleReports, visibleReportsLimit]
+  )
+  const hasMoreRenderedReports = renderedReports.length < visibleReports.length
+  const canLoadMoreReports = hasMoreRenderedReports || hasMoreReports
+
+  const handleLoadMoreReports = async () => {
+    if (hasMoreRenderedReports) {
+      setVisibleReportsLimit((current) => current + SUPERVISION_RENDER_PAGE_SIZE)
+      return
+    }
+    if (!hasMoreReports || loadingMoreReports) return
+    await loadMoreReports()
+    setVisibleReportsLimit((current) => current + SUPERVISION_RENDER_PAGE_SIZE)
+  }
+
+  useEffect(() => {
+    setVisibleReportsLimit(SUPERVISION_RENDER_PAGE_SIZE)
+  }, [user?.uid])
+
   useEffect(() => {
     if (prefillAppliedRef.current) return
     const operation = (searchParams.get("operation") || "").trim()
@@ -510,12 +529,30 @@ export default function SupervisionPage() {
       activeTab: activeTab === "new" ? "new" : "list",
       storedAt: new Date().toISOString(),
     }
-    try {
-      window.localStorage.setItem(draftStorageKey, JSON.stringify(payload))
-    } catch {
-      window.localStorage.removeItem(draftStorageKey)
-    }
+    draftPayloadRef.current = payload
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(draftStorageKey, JSON.stringify(payload))
+      } catch {
+        window.localStorage.removeItem(draftStorageKey)
+      }
+    }, 500)
+    return () => window.clearTimeout(timer)
   }, [activeTab, draftStorageKey, formData])
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !draftStorageKey) return
+    const persistBeforePageHide = () => {
+      if (!draftPayloadRef.current) return
+      try {
+        window.localStorage.setItem(draftStorageKey, JSON.stringify(draftPayloadRef.current))
+      } catch {
+        // Keep navigation responsive when storage is unavailable or full.
+      }
+    }
+    window.addEventListener("pagehide", persistBeforePageHide)
+    return () => window.removeEventListener("pagehide", persistBeforePageHide)
+  }, [draftStorageKey])
 
   const handleUseLastRecord = () => {
     const last = visibleReports[0]
@@ -1172,7 +1209,7 @@ export default function SupervisionPage() {
   }
 
   const handleExportExcel = async () => {
-    const { exportToExcel } = await import("@/lib/export-utils")
+    const { exportToExcel } = await import("@/lib/excel-export-utils")
     const detailedReports = await fetchDetailedReportsByIds(visibleReports.map((report) => String(report.id ?? "")))
     const detailedById = new Map(detailedReports.map((report) => [String(report.id ?? ""), report]))
 
@@ -1256,7 +1293,7 @@ export default function SupervisionPage() {
   }
 
   const handleExportPdf = async () => {
-    const { exportToPdf } = await import("@/lib/export-utils")
+    const { exportToPdf } = await import("@/lib/pdf-export-utils")
     const detailedReports = await fetchDetailedReportsByIds(visibleReports.map((report) => String(report.id ?? "")))
     const detailedById = new Map(detailedReports.map((report) => [String(report.id ?? ""), report]))
     const rows = visibleReports.map((summaryReport) => {
@@ -1287,7 +1324,7 @@ export default function SupervisionPage() {
   }
 
   const handleExportSingleExcel = async (report: Record<string, unknown>) => {
-    const { exportToExcel } = await import("@/lib/export-utils")
+    const { exportToExcel } = await import("@/lib/excel-export-utils")
     const detailedReport = String(report.id ?? "").trim()
       ? (await fetchDetailedReportsByIds([String(report.id ?? "")]))[0] ?? report
       : report
@@ -1370,34 +1407,99 @@ export default function SupervisionPage() {
   }
 
   const handleExportSinglePdf = async (report: Record<string, unknown>) => {
-    const { exportToPdf } = await import("@/lib/export-utils")
+    const { exportToPdf } = await import("@/lib/pdf-export-utils")
     const detailedReport = String(report.id ?? "").trim()
       ? (await fetchDetailedReportsByIds([String(report.id ?? "")]))[0] ?? report
       : report
-    const score = getChecklistScore(detailedReport)
-    const geo = getSupervisionGeoRiskSummary(detailedReport)
-    const evidence = getSupervisionEvidenceSummary(detailedReport)
-    const rows: (string | number)[][] = [[
-      getSupervisionReportCode(detailedReport),
-      formatSupervisionExportDateTime(detailedReport.createdAt),
-      `${String(detailedReport.operationName ?? "—")}\n${String(detailedReport.reviewPost ?? "—")}\n${String(detailedReport.type ?? "—")}`,
-      `${String(detailedReport.officerName ?? "—")}\nID:${String(detailedReport.idNumber ?? "—")}\nTEL:${String(detailedReport.officerPhone ?? "—")}`,
-      `${getExecutiveResult(detailedReport)}\nEstado: ${getSupervisionStatusLabel(detailedReport.status)}\nCumplimiento: ${score.pct}% (${score.passed}/${score.total})`,
-      `GPS: ${getSupervisionGpsText(detailedReport)}\nRiesgo: ${geo.label}\nVelocidad: ${geo.speedText}`,
-      `U:${formatSupervisionYesNo((detailedReport.checklist as Record<string, unknown> | undefined)?.uniform)} E:${formatSupervisionYesNo((detailedReport.checklist as Record<string, unknown> | undefined)?.equipment)} P:${formatSupervisionYesNo((detailedReport.checklist as Record<string, unknown> | undefined)?.punctuality)} S:${formatSupervisionYesNo((detailedReport.checklist as Record<string, unknown> | undefined)?.service)}\nJustif: ${getSupervisionChecklistReasonSummary(detailedReport)}`,
-      `${evidence.summary}\nPropiedad: ${getSupervisionPropertySummary(detailedReport)}`,
-      `${getSupervisionExecutiveSummary(detailedReport)}\nCalidad: ${getSupervisionQualityFlagSummary(detailedReport)}\nObs: ${String(detailedReport.observations ?? "—")}`,
-    ]]
+    const pdfData = buildSingleSupervisionPdfData(detailedReport)
 
     const result = await exportToPdf(
-      "BOLETA DE SUPERVISIÓN - INDIVIDUAL",
-      ["CODIGO", "FECHA/HORA", "OPERACIÓN/PUESTO", "OFICIAL", "RESULTADO", "GPS/RIESGO", "CHECKLIST", "EVIDENCIA/PROPIEDAD", "CIERRE EJECUTIVO"],
-      rows,
-      `HO_BOLETA_SUPERVISION_${getSupervisionReportCode(detailedReport)}`
+      pdfData.title,
+      pdfData.headers,
+      pdfData.rows,
+      pdfData.filename
     )
 
     if (result.ok) toast({ title: "PDF individual", description: "Boleta exportada correctamente." })
     else toast({ title: "Error al exportar", description: result.error, variant: "destructive" })
+  }
+
+  const handleOpenWhatsapp = async (report: Record<string, unknown>) => {
+    setWhatsappReport(report)
+    setWhatsappRecipientId("")
+    setWhatsappOpen(true)
+    setWhatsappRecipientsLoading(true)
+
+    try {
+      const supervisionId = String(report.id ?? "").trim()
+      if (!supervisionId) throw new Error("La boleta no tiene un identificador válido.")
+      const response = await fetchInternalApi(
+        supabase,
+        `/api/supervisions/whatsapp?supervisionId=${encodeURIComponent(supervisionId)}`,
+        { method: "GET", cache: "no-store" }
+      )
+      const body = await response.json().catch(() => ({})) as {
+        personnel?: Array<Record<string, unknown>>
+        error?: string
+      }
+      if (!response.ok) throw new Error(String(body.error ?? "No se pudieron cargar destinatarios."))
+
+      const recipients = (Array.isArray(body.personnel) ? body.personnel : [])
+        .map((person) => ({
+          id: String(person.id ?? ""),
+          firstName: String(person.firstName ?? "Usuario"),
+          roleLevel: Number(person.roleLevel ?? 1),
+          whatsappPhoneLast4: String(person.whatsappPhoneLast4 ?? ""),
+        }))
+        .filter((person) => person.id && person.roleLevel >= 2)
+        .sort((left, right) => left.firstName.localeCompare(right.firstName))
+      setWhatsappRecipients(recipients)
+    } catch (error) {
+      setWhatsappRecipients([])
+      toast({
+        title: "WhatsApp",
+        description: error instanceof Error ? error.message : "No se pudieron cargar destinatarios.",
+        variant: "destructive",
+      })
+    } finally {
+      setWhatsappRecipientsLoading(false)
+    }
+  }
+
+  const handleSendWhatsapp = async () => {
+    const supervisionId = String(whatsappReport?.id ?? "").trim()
+    if (!supervisionId || !whatsappRecipientId || isSendingWhatsapp) return
+
+    setIsSendingWhatsapp(true)
+    try {
+      const response = await fetchInternalApi(supabase, "/api/supervisions/whatsapp", {
+        method: "POST",
+        body: JSON.stringify({ supervisionId, recipientUserId: whatsappRecipientId }),
+      })
+      const body = await response.json().catch(() => ({})) as {
+        error?: string
+        recipient?: string
+        auditRecorded?: boolean
+        warning?: string
+      }
+      if (!response.ok) throw new Error(String(body.error ?? "No se pudo enviar la boleta."))
+
+      setWhatsappOpen(false)
+      toast({
+        title: body.auditRecorded === false ? "Boleta enviada con advertencia" : "Boleta enviada",
+        description: body.warning
+          || `Meta aceptó el envío para ${String(body.recipient ?? "el destinatario")}.`,
+        variant: body.auditRecorded === false ? "destructive" : undefined,
+      })
+    } catch (error) {
+      toast({
+        title: "No se pudo enviar",
+        description: error instanceof Error ? error.message : "Error enviando la boleta por WhatsApp.",
+        variant: "destructive",
+      })
+    } finally {
+      setIsSendingWhatsapp(false)
+    }
   }
 
   if (isUserLoading) return null
@@ -1742,6 +1844,47 @@ export default function SupervisionPage() {
         </DialogContent>
       </Dialog>
 
+      <Dialog open={whatsappOpen} onOpenChange={(open) => {
+        if (isSendingWhatsapp) return
+        setWhatsappOpen(open)
+      }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Enviar boleta por WhatsApp</DialogTitle>
+            <DialogDescription>
+              {whatsappReport ? `${getSupervisionReportCode(whatsappReport)} · ${String(whatsappReport.reviewPost ?? "Sin puesto")}` : "Seleccione un destinatario."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="whatsapp-recipient">Destinatario</Label>
+            <Select value={whatsappRecipientId} onValueChange={setWhatsappRecipientId} disabled={whatsappRecipientsLoading || isSendingWhatsapp}>
+              <SelectTrigger id="whatsapp-recipient" className="h-11">
+                <SelectValue placeholder={whatsappRecipientsLoading ? "Cargando destinatarios..." : "Seleccione personal con WhatsApp"} />
+              </SelectTrigger>
+              <SelectContent>
+                {whatsappRecipients.map((recipient) => (
+                  <SelectItem key={recipient.id} value={recipient.id}>
+                   {recipient.firstName} · L{recipient.roleLevel} · termina en {recipient.whatsappPhoneLast4}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {!whatsappRecipientsLoading && whatsappRecipients.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No hay personal activo con un número de WhatsApp configurado.</p>
+            ) : null}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setWhatsappOpen(false)} disabled={isSendingWhatsapp}>
+              Cancelar
+            </Button>
+            <Button type="button" onClick={() => void handleSendWhatsapp()} disabled={!whatsappRecipientId || isSendingWhatsapp} className="gap-2">
+              {isSendingWhatsapp ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+              Enviar PDF
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between mb-8 gap-4">
           <div className="space-y-1">
@@ -1767,175 +1910,25 @@ export default function SupervisionPage() {
         </div>
 
         <TabsContent value="list">
-          <Card className="bg-[#0c0c0c] border-white/5 shadow-xl overflow-hidden">
-            <CardHeader className="border-b border-white/5 px-6">
-              <CardTitle className="text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground/60">Registros Tácticos de Campo</CardTitle>
-            </CardHeader>
-            <CardContent className="p-0">
-              <div className="md:hidden p-4 space-y-3">
-                {reportsLoading ? (
-                  <div className="py-10 text-center"><Loader2 className="w-6 h-6 animate-spin mx-auto text-primary" /></div>
-                ) : visibleReports.length > 0 ? (
-                  visibleReports.map((report) => (
-                    <div key={String(report.id ?? "")} className="rounded border border-white/10 bg-black/20 p-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-[10px] font-mono text-white/60">
-                          {formatReportListDate(report.createdAt)}
-                        </p>
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded-sm text-[8px] font-black uppercase ${
-                          getSupervisionStatusLabel(report.status) === "CON NOVEDAD" ? "bg-red-500/10 text-red-500" : "bg-green-500/10 text-green-500"
-                        }`}>
-                          {getSupervisionStatusLabel(report.status)}
-                        </span>
-                      </div>
-                      <p className="text-[11px] font-black text-white uppercase italic">{String(report.officerName)}</p>
-                      <p className="text-[10px] text-white/70 uppercase">{String(report.reviewPost)}</p>
-                      <p className="text-[10px] text-white/60">Arma: {String(report.weaponModel || "N/A")}</p>
-                      <p className="text-[9px] text-white/50 uppercase">CED: {String(report.idNumber || "—")} | TEL: {String(report.officerPhone || "—")}</p>
-                      <div className="flex items-center gap-2 pt-1">
-                        <Button
-                          onClick={() => void handleOpenReport(report as unknown as Record<string, unknown>)}
-                          size="sm"
-                          variant="outline"
-                          disabled={loadingDetailId === String(report.id)}
-                          className="h-8 border-white/20 text-white hover:bg-white/10 disabled:opacity-60 flex-1"
-                        >
-                          {loadingDetailId === String(report.id) ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <Eye className="w-3.5 h-3.5 mr-1" />} Ver
-                        </Button>
-                        <Button
-                          onClick={() => void handleExportSingleExcel(report as unknown as Record<string, unknown>)}
-                          size="sm"
-                          variant="outline"
-                          className="h-8 border-white/20 text-white hover:bg-white/10"
-                        >
-                          <FileSpreadsheet className="w-3.5 h-3.5" />
-                        </Button>
-                        <Button
-                          onClick={() => void handleExportSinglePdf(report as unknown as Record<string, unknown>)}
-                          size="sm"
-                          variant="outline"
-                          className="h-8 border-white/20 text-white hover:bg-white/10"
-                        >
-                          <FileDown className="w-3.5 h-3.5" />
-                        </Button>
-                        {canEditSupervisionStatusNotes ? (
-                          <Button
-                            onClick={() => handleOpenEdit(report as unknown as Record<string, unknown>)}
-                            size="sm"
-                            variant="outline"
-                            className="h-8 border-white/20 text-amber-200 hover:bg-white/10"
-                          >
-                            Editar
-                          </Button>
-                        ) : null}
-                        {canEditSupervisionRecords ? (
-                          <Button onClick={() => setDeleteId(String(report.id ?? ""))} size="icon" variant="ghost" className="h-8 w-8 text-white/20 hover:text-destructive">
-                            <Trash2 className="w-4 h-4" />
-                          </Button>
-                        ) : null}
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <div className="py-10 text-center text-[10px] font-black uppercase text-muted-foreground/30 italic">Sin registros tácticos</div>
-                )}
-              </div>
-
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full text-left">
-                  <thead className="bg-white/[0.02] border-b border-white/5">
-                    <tr>
-                      <th className="px-6 py-4 text-[9px] font-black uppercase text-muted-foreground tracking-widest">Fecha</th>
-                      <th className="px-6 py-4 text-[9px] font-black uppercase text-muted-foreground tracking-widest">Oficial / Puesto</th>
-                      <th className="px-6 py-4 text-[9px] font-black uppercase text-muted-foreground tracking-widest">Arma</th>
-                      <th className="px-6 py-4 text-[9px] font-black uppercase text-muted-foreground tracking-widest text-center">Estatus</th>
-                      <th className="px-6 py-4 text-[9px] font-black uppercase text-muted-foreground tracking-widest text-center">Detalle</th>
-                      <th className="px-6 py-4 text-right"></th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/5">
-                    {reportsLoading ? (
-                      <tr><td colSpan={6} className="py-20 text-center"><Loader2 className="w-6 h-6 animate-spin mx-auto text-primary" /></td></tr>
-                    ) : visibleReports.length > 0 ? (
-                      visibleReports.map((report) => (
-                        <tr key={String(report.id ?? "")} className="hover:bg-white/[0.01] transition-colors border-b border-white/5">
-                          <td className="px-6 py-4 text-[10px] text-white/50 font-mono">
-                            {formatReportListDate(report.createdAt)}
-                          </td>
-                          <td className="px-6 py-4">
-                            <div className="flex flex-col">
-                              <span className="text-[11px] font-black text-white uppercase italic">{String(report.officerName)}</span>
-                              <span className="text-[9px] text-primary/80 font-black uppercase">{getSupervisionReportCode(report as unknown as Record<string, unknown>)}</span>
-                              <span className="text-[9px] text-muted-foreground font-bold uppercase">{String(report.reviewPost)}</span>
-                              <span className="text-[9px] text-white/50 font-bold uppercase">CED: {String(report.idNumber || "—")} | TEL: {String(report.officerPhone || "—")}</span>
-                            </div>
-                          </td>
-                          <td className="px-6 py-4 text-[10px] font-bold text-white/70">
-                            {String(report.weaponModel || "N/A")}
-                          </td>
-                          <td className="px-6 py-4 text-center">
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded-sm text-[8px] font-black uppercase ${
-                              getSupervisionStatusLabel(report.status) === 'CON NOVEDAD' ? 'bg-red-500/10 text-red-500' : 'bg-green-500/10 text-green-500'
-                            }`}>
-                              {getSupervisionStatusLabel(report.status)}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4 text-center">
-                            <div className="flex items-center justify-center gap-2">
-                              <Button
-                                onClick={() => void handleOpenReport(report as unknown as Record<string, unknown>)}
-                                size="sm"
-                                variant="outline"
-                                disabled={loadingDetailId === String(report.id)}
-                                className="h-8 border-white/20 text-white hover:bg-white/10 disabled:opacity-60"
-                              >
-                                {loadingDetailId === String(report.id) ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <Eye className="w-3.5 h-3.5 mr-1" />} Ver
-                              </Button>
-                              <Button
-                                onClick={() => void handleExportSingleExcel(report as unknown as Record<string, unknown>)}
-                                size="sm"
-                                variant="outline"
-                                className="h-8 border-white/20 text-white hover:bg-white/10"
-                              >
-                                <FileSpreadsheet className="w-3.5 h-3.5" />
-                              </Button>
-                              <Button
-                                onClick={() => void handleExportSinglePdf(report as unknown as Record<string, unknown>)}
-                                size="sm"
-                                variant="outline"
-                                className="h-8 border-white/20 text-white hover:bg-white/10"
-                              >
-                                <FileDown className="w-3.5 h-3.5" />
-                              </Button>
-                              {canEditSupervisionStatusNotes ? (
-                                <Button
-                                  onClick={() => handleOpenEdit(report as unknown as Record<string, unknown>)}
-                                  size="sm"
-                                  variant="outline"
-                                  className="h-8 border-white/20 text-amber-200 hover:bg-white/10"
-                                >
-                                  Editar
-                                </Button>
-                              ) : null}
-                            </div>
-                          </td>
-                          <td className="px-6 py-4 text-right">
-                            {canEditSupervisionRecords ? (
-                              <Button onClick={() => setDeleteId(String(report.id ?? ""))} size="icon" variant="ghost" className="h-8 w-8 text-white/20 hover:text-destructive">
-                                <Trash2 className="w-4 h-4" />
-                              </Button>
-                            ) : null}
-                          </td>
-                        </tr>
-                      ))
-                    ) : (
-                      <tr><td colSpan={6} className="py-20 text-center text-[10px] font-black uppercase text-muted-foreground/30 italic">Sin registros tácticos</td></tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </CardContent>
-          </Card>
+          {activeTab === "list" ? <SupervisionHistory
+            reports={renderedReports}
+            totalReports={visibleReports.length}
+            reportsLoading={reportsLoading}
+            loadingMoreReports={loadingMoreReports}
+            loadingDetailId={loadingDetailId}
+            canLoadMoreReports={canLoadMoreReports}
+            canSendWhatsapp={canSendSupervisionWhatsapp}
+            canEditStatusNotes={canEditSupervisionStatusNotes}
+            canEditRecords={canEditSupervisionRecords}
+            formatDate={formatReportListDate}
+            onOpen={(report) => void handleOpenReport(report)}
+            onExportExcel={(report) => void handleExportSingleExcel(report)}
+            onExportPdf={(report) => void handleExportSinglePdf(report)}
+            onWhatsapp={(report) => void handleOpenWhatsapp(report)}
+            onEdit={handleOpenEdit}
+            onDelete={setDeleteId}
+            onLoadMore={() => void handleLoadMoreReports()}
+          /> : null}
         </TabsContent>
 
         <TabsContent value="new" className="space-y-6">

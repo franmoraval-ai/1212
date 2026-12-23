@@ -40,7 +40,10 @@ function createClientStub() {
             },
             order() {
               if (table === "supervisions") {
-                return {
+                const ordered = {
+                  order() {
+                    return ordered
+                  },
                   limit() {
                     return Promise.resolve({
                       data: [
@@ -61,6 +64,7 @@ function createClientStub() {
                     })
                   },
                 }
+                return ordered
               }
 
               if (table === "personnel_registry") {
@@ -114,6 +118,30 @@ function createClientStub() {
 describe("/api/supervision/context", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it("rejects a malformed pagination cursor before querying report data", async () => {
+    const client = createClientStub()
+    createRequestSupabaseClientMock.mockReturnValue(client)
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: client,
+      actor: {
+        uid: "auth-l2",
+        userId: "local-l2",
+        email: "l2@demo.test",
+        roleLevel: 2,
+        customPermissions: [],
+      },
+      error: null,
+      status: 200,
+    })
+
+    const response = await GET(new Request(
+      "http://localhost/api/supervision/context?includeReports=1&cursorCreatedAt=not-a-date&cursorId=unsafe,filter"
+    ))
+
+    expect(response.status).toBe(400)
+    await expect(response.json()).resolves.toMatchObject({ error: "Cursor de supervisiones no válido." })
   })
 
   it("allows L3 to see same-scope supervisions from L4 even when assigned is empty", async () => {
@@ -220,7 +248,10 @@ describe("/api/supervision/context", () => {
                 if (table === "supervisions") {
                   queryCounter.adminSupervisions++
                 }
-                return {
+                const ordered = {
+                  order() {
+                    return ordered
+                  },
                   limit() {
                     return Promise.resolve({
                       data: [{
@@ -238,6 +269,7 @@ describe("/api/supervision/context", () => {
                     })
                   },
                 }
+                return ordered
               },
             }
 
@@ -257,7 +289,10 @@ describe("/api/supervision/context", () => {
                   queryCounter.requestSupervisions++
                 }
 
-                return {
+                const ordered = {
+                  order() {
+                    return ordered
+                  },
                   limit() {
                     return Promise.resolve({
                       data: [{
@@ -270,6 +305,7 @@ describe("/api/supervision/context", () => {
                     })
                   },
                 }
+                return ordered
               },
             }
           },

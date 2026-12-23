@@ -1,4 +1,22 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
+import { setOfflineOwner } from "@/lib/offline-owner"
+
+export async function clearAuthenticatedServiceWorkerCaches() {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return
+
+  const message = { type: "CLEAR_AUTH_CACHE" }
+  try {
+    if (navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage(message)
+      return
+    }
+
+    const registration = await navigator.serviceWorker.ready
+    registration.active?.postMessage(message)
+  } catch {
+    // Cache cleanup is best-effort and must never block local sign-out.
+  }
+}
 
 function clearBrowserStorage(storage: Storage | undefined) {
   if (!storage) return
@@ -7,7 +25,7 @@ function clearBrowserStorage(storage: Storage | undefined) {
   for (let index = 0; index < storage.length; index += 1) {
     const key = storage.key(index)
     if (!key) continue
-    if (key.startsWith("ho_") || key.startsWith("sb-")) {
+    if ((key.startsWith("ho_") && !key.startsWith("ho_offline_")) || key.startsWith("sb-")) {
       keysToRemove.push(key)
     }
   }
@@ -26,7 +44,7 @@ export function clearOperationalBrowserStorage(storage: Storage | undefined) {
 
   for (let index = 0; index < storage.length; index += 1) {
     const key = storage.key(index)
-    if (key?.startsWith("ho_") && !authKeys.has(key)) {
+    if (key?.startsWith("ho_") && !key.startsWith("ho_offline_") && !authKeys.has(key)) {
       keysToRemove.push(key)
     }
   }
@@ -73,6 +91,8 @@ export async function performClientSignOut(supabase: SupabaseClient, redirectTo 
   }
 
   if (typeof window !== "undefined") {
+    setOfflineOwner(null)
+    void clearAuthenticatedServiceWorkerCaches()
     clearBrowserStorage(window.localStorage)
     clearBrowserStorage(window.sessionStorage)
     clearAuthCookies()

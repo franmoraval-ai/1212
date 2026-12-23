@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
@@ -103,7 +103,17 @@ type AttendanceSummaryResponse = {
 const OPS_LIMITED_PROFILE = ["restricted_access", "personnel_view", "personnel_create", "supervision_grouped_view", "rounds_access"] as const
 const DATA_MANAGER_PROFILE = ["restricted_access", "personnel_view", "supervision_grouped_view", "rounds_access", "data_ops_manage"] as const
 const OPERATIONS_MANAGER_PROFILE = ["restricted_access", "rounds_access", "operation_catalog_manage"] as const
+const CLIENT_PORTAL_PROFILE = ["restricted_access", "client_portal_access"] as const
 const MANAGER_NONE_VALUE = "__none__"
+const PERSONNEL_RENDER_PAGE_SIZE = 40
+const PERSONNEL_GROUP_ORDER = [1, 2, 3, 4, 0]
+const PERSONNEL_GROUP_LABELS: Record<number, string> = {
+  1: "L1 · Oficiales operativos",
+  2: "L2 · Supervisores",
+  3: "L3 · Gerentes de operación",
+  4: "L4 · Directivos",
+  0: "Clientes · Acceso externo",
+}
 
 function formatHoursValue(hours: number) {
   if (!Number.isFinite(hours) || hours <= 0) return "0 h"
@@ -173,6 +183,10 @@ export default function PersonnelPage() {
   const [isSendingAlert, setIsSendingAlert] = useState(false)
   const [searchTerm, setSearchTerm] = useState("")
   const [filterLevel, setFilterLevel] = useState<string>("TODOS")
+  const [filterStatus, setFilterStatus] = useState<"TODOS" | "ACTIVO" | "INACTIVO">("TODOS")
+  const [visiblePersonnelLimit, setVisiblePersonnelLimit] = useState(PERSONNEL_RENDER_PAGE_SIZE)
+  const [expandedPersonnelGroups, setExpandedPersonnelGroups] = useState<Set<number>>(new Set([1]))
+  const [allPersonnelGroupsExpanded, setAllPersonnelGroupsExpanded] = useState(false)
   const [selectedOperation, setSelectedOperation] = useState("")
   const [selectedPost, setSelectedPost] = useState("")
   const [showPendingRegistrations, setShowPendingRegistrations] = useState(false)
@@ -185,9 +199,12 @@ export default function PersonnelPage() {
   const [credentialDialogOpen, setCredentialDialogOpen] = useState(false)
   const [credentialUserId, setCredentialUserId] = useState("")
   const [credentialUserLabel, setCredentialUserLabel] = useState("")
+  const [credentialPersonnelCode, setCredentialPersonnelCode] = useState("")
+  const [credentialAssigned, setCredentialAssigned] = useState("")
   const [credentialShiftPin, setCredentialShiftPin] = useState("")
   const [credentialShiftNfcCode, setCredentialShiftNfcCode] = useState("")
   const [credentialSaving, setCredentialSaving] = useState(false)
+  const [credentialIssuing, setCredentialIssuing] = useState(false)
   const [stationAuthorizationDialogOpen, setStationAuthorizationDialogOpen] = useState(false)
   const [stationAuthorizationUserId, setStationAuthorizationUserId] = useState("")
   const [stationAuthorizationUserLabel, setStationAuthorizationUserLabel] = useState("")
@@ -370,10 +387,63 @@ export default function PersonnelPage() {
   const filteredPersonnel = (personnel ?? []).filter((p) => {
     const matchSearch = !searchTerm.trim() ||
       (String(p.firstName ?? "").toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (String(p.email ?? "").toLowerCase().includes(searchTerm.toLowerCase()))
+      (String(p.email ?? "").toLowerCase().includes(searchTerm.toLowerCase())) ||
+      (String(p.personnelCode ?? "").toLowerCase().includes(searchTerm.toLowerCase())) ||
+      (String(p.assigned ?? "").toLowerCase().includes(searchTerm.toLowerCase()))
     const matchLevel = filterLevel === "TODOS" || String(getRoleLevel(p as unknown as Record<string, unknown>)) === filterLevel
-    return matchSearch && matchLevel
+    const status = String(p.status ?? "Activo").toLowerCase()
+    const matchStatus = filterStatus === "TODOS"
+      || (filterStatus === "ACTIVO" && ["activo", "active", ""].includes(status))
+      || (filterStatus === "INACTIVO" && ["inactivo", "inactive"].includes(status))
+    return matchSearch && matchLevel && matchStatus
   })
+  const renderedPersonnel = [...filteredPersonnel]
+    .sort((left, right) => {
+      const leftRole = getRoleLevel(left as unknown as Record<string, unknown>)
+      const rightRole = getRoleLevel(right as unknown as Record<string, unknown>)
+      const roleDifference = PERSONNEL_GROUP_ORDER.indexOf(leftRole) - PERSONNEL_GROUP_ORDER.indexOf(rightRole)
+      if (roleDifference !== 0) return roleDifference
+      return String(left.firstName ?? left.email ?? "").localeCompare(
+        String(right.firstName ?? right.email ?? ""),
+        "es",
+        { sensitivity: "base" }
+      )
+    })
+    .slice(0, visiblePersonnelLimit)
+  const canLoadMorePersonnel = visiblePersonnelLimit < filteredPersonnel.length
+  const personnelGroups = useMemo(() => PERSONNEL_GROUP_ORDER
+    .map((roleLevel) => ({
+      roleLevel,
+      label: PERSONNEL_GROUP_LABELS[roleLevel],
+      people: renderedPersonnel.filter((person) => getRoleLevel(person as unknown as Record<string, unknown>) === roleLevel),
+    }))
+    .filter((group) => group.people.length > 0), [renderedPersonnel])
+
+  const togglePersonnelGroup = (roleLevel: number) => {
+    setAllPersonnelGroupsExpanded(false)
+    setExpandedPersonnelGroups((current) => {
+      const next = new Set(current)
+      if (next.has(roleLevel)) next.delete(roleLevel)
+      else next.add(roleLevel)
+      return next
+    })
+  }
+
+  const setPersonnelGroupsExpanded = (expanded: boolean) => {
+    setAllPersonnelGroupsExpanded(expanded)
+    setExpandedPersonnelGroups(new Set(expanded ? PERSONNEL_GROUP_ORDER : []))
+  }
+
+  useEffect(() => {
+    setVisiblePersonnelLimit(PERSONNEL_RENDER_PAGE_SIZE)
+    if (filterLevel !== "TODOS") {
+      setExpandedPersonnelGroups(new Set([Number(filterLevel)]))
+      setAllPersonnelGroupsExpanded(false)
+    } else if (searchTerm.trim()) {
+      setExpandedPersonnelGroups(new Set(PERSONNEL_GROUP_ORDER))
+      setAllPersonnelGroupsExpanded(true)
+    }
+  }, [searchTerm, filterLevel, filterStatus])
 
   const filteredPreregisteredPersonnel = useMemo(() => {
     const query = normalizePersonKey(searchTerm)
@@ -628,6 +698,7 @@ export default function PersonnelPage() {
   }
 
   const handleAddPersonnel = async () => {
+    const isClientPortalDraft = formData.accessProfile === "CLIENT_PORTAL"
     if (!canCreateUsers) {
       toast({ title: "Sin permisos", description: "No tiene permiso para incorporar oficiales.", variant: "destructive" })
       return
@@ -653,8 +724,14 @@ export default function PersonnelPage() {
       toast({ title: "Sin permisos", description: "Solo nivel 4 puede asignar perfiles especiales.", variant: "destructive" })
       return
     }
-    if (parseInt(formData.role_level, 10) === 1 && (!selectedOperation || !selectedPost)) {
-      toast({ title: "Datos incompletos", description: "Para L1 seleccione una base operativa inicial del Centro Operativo.", variant: "destructive" })
+    if ((isClientPortalDraft || parseInt(formData.role_level, 10) === 1) && (!selectedOperation || (!isClientPortalDraft && !selectedPost))) {
+      toast({
+        title: "Datos incompletos",
+        description: isClientPortalDraft
+          ? "Seleccione la operación visible para el cliente."
+          : "Para L1 seleccione una base operativa inicial del Centro Operativo.",
+        variant: "destructive",
+      })
       return
     }
 
@@ -664,11 +741,12 @@ export default function PersonnelPage() {
         name: formData.name,
         email: formData.email,
         temporaryPassword: formData.temporaryPassword,
-        role_level: parseInt(formData.role_level, 10),
+        role_level: isClientPortalDraft ? 0 : parseInt(formData.role_level, 10),
         status: formData.status,
-        assigned: parseInt(formData.role_level, 10) === 1 ? `${selectedOperation} | ${selectedPost}` : formData.assigned,
-        shiftPin: formData.shiftPin,
-        shiftNfcCode: formData.shiftNfcCode,
+        assigned: parseInt(formData.role_level, 10) === 1 && !isClientPortalDraft ? `${selectedOperation} | ${selectedPost}` : formData.assigned,
+        shiftPin: isClientPortalDraft ? "" : formData.shiftPin,
+        shiftNfcCode: isClientPortalDraft ? "" : formData.shiftNfcCode,
+        clientOperationName: isClientPortalDraft ? selectedOperation : undefined,
         customPermissions:
           formData.accessProfile === "OPS_LIMITED"
             ? [...OPS_LIMITED_PROFILE]
@@ -676,6 +754,8 @@ export default function PersonnelPage() {
               ? [...DATA_MANAGER_PROFILE]
               : formData.accessProfile === "OPERATIONS_MANAGER"
                 ? [...OPERATIONS_MANAGER_PROFILE]
+                : formData.accessProfile === "CLIENT_PORTAL"
+                  ? [...CLIENT_PORTAL_PROFILE]
               : [],
               personnelRegistryId: selectedPersonnelRegistryId || undefined,
       }),
@@ -709,6 +789,8 @@ export default function PersonnelPage() {
   const handleOpenCredentialDialog = (person: Record<string, unknown>) => {
     setCredentialUserId(String(person.id ?? ""))
     setCredentialUserLabel(String(person.firstName ?? person.email ?? "Oficial"))
+    setCredentialPersonnelCode(String(person.personnelCode ?? ""))
+    setCredentialAssigned(String(person.assigned ?? ""))
     setCredentialShiftPin("")
     setCredentialShiftNfcCode("")
     setCredentialDialogOpen(true)
@@ -817,6 +899,82 @@ export default function PersonnelPage() {
     toast({ title: "Credenciales actualizadas", description: "PIN/NFC de relevo guardados correctamente." })
     void reload(false)
     setCredentialDialogOpen(false)
+  }
+
+  const issueNfcCredential = async () => {
+      if (!credentialUserId || !nfcSupported) {
+        toast({ title: "NFC no disponible", description: "Use Chrome Android sobre HTTPS para escribir la tarjeta.", variant: "destructive" })
+        return
+      }
+
+      const NdefCtor = (window as unknown as {
+        NDEFReader?: new () => {
+          write: (message: { records: Array<{ recordType: string; data: string }> }) => Promise<void>
+        }
+      }).NDEFReader
+      if (!NdefCtor) {
+        toast({ title: "NFC no disponible", description: "El navegador no soporta escritura NFC.", variant: "destructive" })
+        return
+      }
+
+      const bytes = crypto.getRandomValues(new Uint8Array(18))
+      const token = `HO-NFC-${Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("").toUpperCase()}`
+      setCredentialIssuing(true)
+      try {
+        const reader = new NdefCtor()
+        await reader.write({
+          records: [{
+            recordType: "text",
+            data: JSON.stringify({
+              version: 1,
+              type: "officer_shift_card",
+              token,
+              officerName: credentialUserLabel,
+              personnelCode: credentialPersonnelCode,
+            }),
+          }],
+        })
+
+        const response = await fetchWithAuthRetry("/api/personnel/shift-credentials", {
+          method: "POST",
+          body: JSON.stringify({
+            userId: credentialUserId,
+            shiftNfcCode: token,
+            preserveShiftPin: true,
+          }),
+        })
+        const result = await response.json().catch(() => ({})) as { error?: string }
+        if (!response.ok) throw new Error(String(result.error ?? "No se pudo vincular la tarjeta al oficial."))
+
+        setCredentialShiftNfcCode(token)
+        toast({ title: "Tarjeta NFC emitida", description: "La credencial quedó escrita y vinculada al oficial." })
+        void reload(false)
+      } catch (error) {
+        toast({ title: "No se pudo emitir", description: error instanceof Error ? error.message : "Acerque nuevamente la tarjeta.", variant: "destructive" })
+      } finally {
+        setCredentialIssuing(false)
+      }
+  }
+
+  const printNfcCredentialCard = () => {
+      const popup = window.open("", "_blank", "width=720,height=480")
+      if (!popup) {
+        toast({ title: "Ventana bloqueada", description: "Permita ventanas emergentes para imprimir la tarjeta.", variant: "destructive" })
+        return
+      }
+      const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#039;",
+      })[character] ?? character)
+      popup.document.write(`<!doctype html><html><head><title>Credencial NFC</title><style>
+        @page { size: 86mm 54mm; margin: 0; } body { margin:0; font-family:Arial,sans-serif; background:#fff; }
+        .card { box-sizing:border-box; width:86mm; height:54mm; padding:6mm; color:#0a0a0a; border:2mm solid #c5a059; position:relative; }
+        .brand { font-size:11px; font-weight:900; letter-spacing:1.6px; color:#1e3a8a; } .name { margin-top:8mm; font-size:20px; font-weight:900; text-transform:uppercase; }
+        .role { margin-top:1.5mm; font-size:11px; font-weight:700; } .code { position:absolute; left:6mm; bottom:6mm; font-size:10px; letter-spacing:1px; }
+        .nfc { position:absolute; right:6mm; bottom:6mm; border:1.5px solid #0a0a0a; border-radius:4px; padding:3mm; font-weight:900; font-size:10px; }
+      </style></head><body><div class="card"><div class="brand">HO SEGURIDAD</div><div class="name">${escapeHtml(credentialUserLabel)}</div><div class="role">OFICIAL L1 · ${escapeHtml(credentialAssigned || "PUESTO ASIGNADO")}</div><div class="code">${escapeHtml(credentialPersonnelCode || credentialUserId.slice(0, 8))}</div><div class="nfc">NFC · RELEVO</div></div></body></html>`)
+      popup.document.close()
+      popup.focus()
+      popup.print()
   }
 
   const handleOpenStationAuthorizationDialog = useCallback(async (person: Record<string, unknown>) => {
@@ -1056,7 +1214,7 @@ export default function PersonnelPage() {
   }
 
   const handleExportExcel = async () => {
-    const { exportToExcel } = await import("@/lib/export-utils")
+    const { exportToExcel } = await import("@/lib/excel-export-utils")
     const rows = (filteredPersonnel.length ? filteredPersonnel : personnel || []).map((p) => ({
       horas30d: attendanceByOfficer.get(String(p.id ?? ""))?.totalWorkedHours ?? 0,
       dias30d: attendanceByOfficer.get(String(p.id ?? ""))?.workedDays ?? 0,
@@ -1080,7 +1238,7 @@ export default function PersonnelPage() {
   }
 
   const handleExportPdf = async () => {
-    const { exportToPdf } = await import("@/lib/export-utils")
+    const { exportToPdf } = await import("@/lib/pdf-export-utils")
     const toExport = filteredPersonnel.length ? filteredPersonnel : personnel || []
     const rows = toExport.map((p) => [
       String(p.firstName || "—").slice(0, 20),
@@ -1099,8 +1257,11 @@ export default function PersonnelPage() {
   if (isUserLoading) return null
 
   const isCreateStepOneValid = Boolean(formData.name.trim() && formData.email.trim() && formData.temporaryPassword.trim())
-  const isL1Draft = formData.role_level === "1"
-  const draftRoleLabel = formData.role_level === "1"
+  const isClientPortalDraft = formData.accessProfile === "CLIENT_PORTAL"
+  const isL1Draft = formData.role_level === "1" || isClientPortalDraft
+  const draftRoleLabel = isClientPortalDraft
+    ? "Cliente externo"
+    : formData.role_level === "1"
     ? "L1 Oficial Operativo"
     : formData.role_level === "2"
       ? "L2 Supervisor"
@@ -1178,6 +1339,24 @@ export default function PersonnelPage() {
                   {credentialNfcScanning ? <Loader2 className="w-4 h-4 animate-spin" /> : <SmartphoneNfc className="w-4 h-4" />}
                 </Button>
               </div>
+            </div>
+            <div className="rounded border border-cyan-400/20 bg-cyan-400/10 p-3 space-y-2">
+              <p className="text-[10px] uppercase font-black text-cyan-200">Emisión de tarjeta NFC</p>
+              <p className="text-[10px] leading-4 text-white/60">
+                Acerque una tarjeta compatible. Se escribirá una credencial única con nombre y código del oficial; el PIN existente se conservará.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" onClick={() => void issueNfcCredential()} disabled={credentialIssuing || !nfcSupported} className="h-9 bg-cyan-300 text-black font-black uppercase text-[10px]">
+                  {credentialIssuing ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <SmartphoneNfc className="w-3.5 h-3.5 mr-1" />}
+                  Escribir tarjeta
+                </Button>
+                <Button type="button" variant="outline" onClick={printNfcCredentialCard} className="h-9 border-white/20 text-white font-black uppercase text-[10px]">
+                  Imprimir tarjeta
+                </Button>
+              </div>
+              <p className="text-[9px] uppercase text-white/40">
+                La tarjeta NFC sirve para entrada/relevo. Si se pierde, emita otra: el código anterior quedará revocado al guardar.
+              </p>
             </div>
           </div>
           <DialogFooter>
@@ -1348,12 +1527,12 @@ export default function PersonnelPage() {
           </p>
         </div>
         
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">
           <Input
             placeholder="Nombre, email, código, cédula..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-[200px] h-10 bg-white/5 border-white/20 text-white placeholder:text-white/40 text-[10px]"
+            className="h-10 min-w-[180px] flex-1 bg-white/5 border-white/20 text-white placeholder:text-white/40 text-[10px] md:w-[230px] md:flex-none"
           />
           <Select value={filterLevel} onValueChange={setFilterLevel}>
             <SelectTrigger className="w-[120px] h-10 border-white/20 text-white bg-white/5">
@@ -1361,10 +1540,21 @@ export default function PersonnelPage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="TODOS">Todos</SelectItem>
+              <SelectItem value="0">Cliente</SelectItem>
               <SelectItem value="1">L1 Oficial</SelectItem>
               <SelectItem value="2">L2 Supervisor</SelectItem>
               <SelectItem value="3">L3 Gerente</SelectItem>
               <SelectItem value="4">L4 Director</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={filterStatus} onValueChange={(value) => setFilterStatus(value as "TODOS" | "ACTIVO" | "INACTIVO")}>
+            <SelectTrigger className="w-[120px] h-10 border-white/20 text-white bg-white/5">
+              <SelectValue placeholder="Estado" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="TODOS">Todo estado</SelectItem>
+              <SelectItem value="ACTIVO">Activos</SelectItem>
+              <SelectItem value="INACTIVO">Inactivos</SelectItem>
             </SelectContent>
           </Select>
           <Button variant="outline" size="sm" onClick={handleExportExcel} className="border-white/20 text-white hover:bg-white/10 h-10 gap-2">
@@ -1514,6 +1704,7 @@ export default function PersonnelPage() {
                         {canManageUsers && <SelectItem value="OPS_LIMITED">Operador: incorporar oficiales + revisiones agrupadas + rondas</SelectItem>}
                         {canManageUsers && <SelectItem value="DATA_MANAGER">Encargado de datos: centro de datos + historial + descargas</SelectItem>}
                         {canManageUsers && <SelectItem value="OPERATIONS_MANAGER">Encargado de puestos: administrar catálogo operativo</SelectItem>}
+                        {canManageUsers && <SelectItem value="CLIENT_PORTAL">Cliente externo: panel de solo lectura por operación</SelectItem>}
                       </SelectContent>
                     </Select>
                   </div>
@@ -1526,16 +1717,16 @@ export default function PersonnelPage() {
                     <p><span className="text-white/45">Nombre:</span> {formData.name || "Sin definir"}</p>
                     <p><span className="text-white/45">Correo:</span> {formData.email || "Sin definir"}</p>
                     <p><span className="text-white/45">Nivel:</span> {draftRoleLabel}</p>
-                    {isL1Draft ? (
+                      {isL1Draft ? (
                       <>
-                          <p><span className="text-white/45">Operación base:</span> {selectedOperation || "Sin definir"}</p>
-                          <p><span className="text-white/45">Puesto base:</span> {selectedPost || "Sin definir"}</p>
+                        <p><span className="text-white/45">{isClientPortalDraft ? "Operación visible" : "Operación base"}:</span> {selectedOperation || "Sin definir"}</p>
+                        {!isClientPortalDraft ? <p><span className="text-white/45">Puesto base:</span> {selectedPost || "Sin definir"}</p> : null}
                       </>
                     ) : (
                       <p><span className="text-white/45">Asignado:</span> {formData.assigned || "Sin definir"}</p>
                     )}
                   </div>
-                    {isL1Draft ? (
+                    {isL1Draft && !isClientPortalDraft ? (
                       <p className="text-[10px] uppercase tracking-wider text-cyan-200/80 leading-5">
                         Esta base inicial mantiene compatibilidad. La autorización real por puesto se administra en Centro Operativo.
                       </p>
@@ -1543,9 +1734,11 @@ export default function PersonnelPage() {
                 </div>
               ) : null}
               {createStep === 2 && isL1Draft ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className={isClientPortalDraft ? "grid grid-cols-1 gap-4" : "grid grid-cols-1 sm:grid-cols-2 gap-4"}>
                   <div className="grid gap-2">
-                      <Label className="text-[10px] uppercase font-black text-primary">Operación base</Label>
+                    <Label className="text-[10px] uppercase font-black text-primary">
+                      {isClientPortalDraft ? "Operación visible" : "Operación base"}
+                    </Label>
                     <Select value={selectedOperation} onValueChange={(value) => { setSelectedOperation(value); setSelectedPost("") }}>
                       <SelectTrigger className="bg-white/5 border-white/10 h-11"><SelectValue placeholder="Seleccionar operación" /></SelectTrigger>
                       <SelectContent>
@@ -1555,7 +1748,7 @@ export default function PersonnelPage() {
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="grid gap-2">
+                  {!isClientPortalDraft ? <div className="grid gap-2">
                     <Label className="text-[10px] uppercase font-black text-primary">Puesto base</Label>
                     <Select value={selectedPost} onValueChange={setSelectedPost} disabled={!selectedOperation}>
                       <SelectTrigger className="bg-white/5 border-white/10 h-11"><SelectValue placeholder="Seleccionar puesto" /></SelectTrigger>
@@ -1565,9 +1758,11 @@ export default function PersonnelPage() {
                         ))}
                       </SelectContent>
                     </Select>
-                  </div>
+                  </div> : null}
                   <p className="sm:col-span-2 rounded border border-white/10 bg-white/[0.03] px-3 py-2 text-[10px] uppercase tracking-wider text-white/55 leading-5">
-                    Seleccione la base operativa inicial del oficial. Después podrá autorizarlo en uno o varios puestos desde Centro Operativo.
+                    {isClientPortalDraft
+                      ? "El cliente podrá consultar todos los puestos activos de esta operación, sin acceso a módulos internos."
+                      : "Seleccione la base operativa inicial del oficial. Después podrá autorizarlo en uno o varios puestos desde Centro Operativo."}
                   </p>
                 </div>
               ) : null}
@@ -1577,7 +1772,7 @@ export default function PersonnelPage() {
                   <Input value={formData.assigned} onChange={e => setFormData({...formData, assigned: e.target.value})} className="bg-white/5 border-white/10 h-11" placeholder="Operación, puesto o alcance" />
                 </div>
               ) : null}
-              {createStep === 2 ? (
+              {createStep === 2 && !isClientPortalDraft ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="grid gap-2">
                     <Label className="text-[10px] uppercase font-black text-primary">PIN relevo</Label>
@@ -1681,9 +1876,9 @@ export default function PersonnelPage() {
         </Card>
       ) : null}
 
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        <div className="grid grid-cols-2 lg:grid-cols-1 gap-4 lg:col-span-1">
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-6">
+      <div className="space-y-6">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
             <div className="text-[9px] font-black text-emerald-400 uppercase tracking-widest mb-1">EN LINEA AHORA</div>
             <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
               {onlinePersonnel.length}
@@ -1692,31 +1887,31 @@ export default function PersonnelPage() {
               {onlinePersonnel.slice(0, 3).map((p) => String(p.firstName || "").trim() || "Sin nombre").join(", ") || "Sin usuarios conectados"}
             </div>
           </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-6">
+          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
             <div className="text-[9px] font-black text-primary uppercase tracking-widest mb-1">L4 DIRECTIVOS</div>
             <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
               {personnel?.filter((p) => getRoleLevel(p as unknown as Record<string, unknown>) === 4).length || 0}
             </div>
           </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-6">
+          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
             <div className="text-[9px] font-black text-[#1E3A8A] uppercase tracking-widest mb-1">L3 GERENTES</div>
             <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
               {personnel?.filter((p) => getRoleLevel(p as unknown as Record<string, unknown>) === 3).length || 0}
             </div>
           </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-6">
+          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
             <div className="text-[9px] font-black text-green-600 uppercase tracking-widest mb-1">L2 SUPERVISORES</div>
             <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
               {personnel?.filter((p) => getRoleLevel(p as unknown as Record<string, unknown>) === 2).length || 0}
             </div>
           </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-6">
+          <Card className="hidden bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5 lg:block">
             <div className="text-[9px] font-black text-white/50 uppercase tracking-widest mb-1">OFICIALES L1</div>
             <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
               {personnel?.filter((p) => getRoleLevel(p as unknown as Record<string, unknown>) === 1).length || 0}
             </div>
           </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-6">
+          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
             <div className="text-[9px] font-black text-cyan-300 uppercase tracking-widest mb-1">HORAS L1 30D</div>
             <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
               {attendanceLoading ? "..." : formatHoursValue(attendanceSummary?.summary.totalWorkedHours ?? 0)}
@@ -1725,7 +1920,7 @@ export default function PersonnelPage() {
               Promedio por oficial: {formatHoursValue(attendanceSummary?.summary.averageWorkedHours ?? 0)}
             </div>
           </Card>
-          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-6">
+          <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md p-4 md:p-5">
             <div className="text-[9px] font-black text-amber-300 uppercase tracking-widest mb-1">DÍAS LABORADOS 30D</div>
             <div className="text-2xl md:text-3xl font-black text-white tracking-tighter">
               {attendanceLoading ? "..." : attendanceSummary?.summary.totalWorkedDays ?? 0}
@@ -1736,13 +1931,129 @@ export default function PersonnelPage() {
           </Card>
         </div>
 
-        <Card className="lg:col-span-3 bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md overflow-hidden">
+        <Card className="bg-[#0c0c0c]/60 border-white/5 backdrop-blur-md overflow-hidden">
           <CardHeader className="pb-4 px-4 md:px-6">
-            <CardTitle className="text-lg md:text-xl font-black text-white uppercase tracking-tight italic">OFICIALES REGISTRADOS</CardTitle>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <CardTitle className="text-lg md:text-xl font-black text-white uppercase tracking-tight italic">Equipo de guardas</CardTitle>
+                <p className="mt-1 text-[10px] uppercase text-white/45">
+                  {filteredPersonnel.length} visibles de {personnel?.length ?? 0} perfiles
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-8 border-white/15 text-[9px] font-black uppercase text-white/60"
+                  onClick={() => setPersonnelGroupsExpanded(!allPersonnelGroupsExpanded)}
+                >
+                  {allPersonnelGroupsExpanded ? "Recoger todo" : "Expandir todo"}
+                </Button>
+                {(searchTerm || filterLevel !== "TODOS" || filterStatus !== "TODOS") ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-8 border-white/15 text-[9px] font-black uppercase text-white/60"
+                    onClick={() => {
+                      setSearchTerm("")
+                      setFilterLevel("TODOS")
+                      setFilterStatus("TODOS")
+                      setExpandedPersonnelGroups(new Set([1]))
+                      setAllPersonnelGroupsExpanded(false)
+                    }}
+                  >
+                    Limpiar filtros
+                  </Button>
+                ) : null}
+              </div>
+            </div>
             {attendanceMessage ? <p className="text-[10px] uppercase font-black text-amber-300">{attendanceMessage}</p> : null}
           </CardHeader>
           <CardContent className="px-0">
-            <div className="overflow-x-auto">
+            <div className="space-y-3 px-4 pb-4 xl:hidden">
+              {loading ? (
+                <div className="py-16 flex justify-center"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>
+              ) : renderedPersonnel.length === 0 ? (
+                <div className="rounded border border-dashed border-white/15 p-8 text-center text-[10px] font-black uppercase text-white/40">
+                  Ningún usuario coincide con los filtros.
+                </div>
+              ) : personnelGroups.map((group) => (
+                <section key={group.roleLevel} className="overflow-hidden rounded border border-white/10 bg-black/15">
+                  <button
+                    type="button"
+                    onClick={() => togglePersonnelGroup(group.roleLevel)}
+                    className="flex w-full items-center gap-3 border-b border-white/10 px-4 py-3 text-left"
+                  >
+                    <p className="shrink-0 text-[10px] font-black uppercase tracking-[0.18em] text-primary">{group.label}</p>
+                    <div className="h-px flex-1 bg-white/10" />
+                    <span className="text-[10px] font-black text-white/45">{group.people.length}</span>
+                    {expandedPersonnelGroups.has(group.roleLevel) ? <ChevronUp className="h-4 w-4 text-white/55" /> : <ChevronDown className="h-4 w-4 text-white/55" />}
+                  </button>
+                  {expandedPersonnelGroups.has(group.roleLevel) ? (
+                    <div className="space-y-3 p-3">
+                    {group.people.map((person) => {
+                const attendance = attendanceByOfficer.get(String(person.id ?? ""))
+                const roleLevel = getRoleLevel(person as unknown as Record<string, unknown>)
+                const active = ["activo", "active", ""].includes(String(person.status ?? "Activo").toLowerCase())
+                return (
+                  <div key={String(person.id)} className="rounded border border-white/10 bg-black/25 p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <Avatar className="h-10 w-10 border border-white/10 bg-black">
+                          <AvatarFallback className="text-primary font-black text-xs">{String(person.firstName ?? "")[0]}</AvatarFallback>
+                        </Avatar>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-black uppercase text-white">{String(person.firstName ?? "Sin nombre")}</p>
+                          <p className="text-[9px] font-mono uppercase text-primary">{String(person.personnelCode || `ID ${String(person.id).slice(0, 8).toUpperCase()}`)}</p>
+                          <p className="truncate text-[9px] text-white/45">{String(person.email ?? "")}</p>
+                        </div>
+                      </div>
+                      <span className={`shrink-0 rounded px-2 py-1 text-[9px] font-black uppercase ${active ? "bg-emerald-400/15 text-emerald-200" : "bg-white/10 text-white/45"}`}>
+                        L{roleLevel} · {active ? "Activo" : "Inactivo"}
+                      </span>
+                    </div>
+                    <p className="mt-3 text-[10px] uppercase text-white/55">{String(person.assigned || "Sin puesto base")}</p>
+                    <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                      <div className="rounded bg-white/[0.04] p-2">
+                        <p className="text-[8px] uppercase text-white/40">Horas 30D</p>
+                        <p className="text-xs font-black text-white">{formatHoursValue(attendance?.totalWorkedHours ?? 0)}</p>
+                      </div>
+                      <div className="rounded bg-white/[0.04] p-2">
+                        <p className="text-[8px] uppercase text-white/40">Turnos</p>
+                        <p className="text-xs font-black text-white">{attendance?.completedShifts ?? 0}</p>
+                      </div>
+                      <div className="rounded bg-white/[0.04] p-2">
+                        <p className="text-[8px] uppercase text-white/40">Presencia</p>
+                        <p className="text-[10px] font-black text-white">{isUserOnlineNow(person as unknown as Record<string, unknown>) ? "En línea" : "Fuera"}</p>
+                      </div>
+                    </div>
+                    <div className="mt-3 grid grid-cols-2 gap-2">
+                      {roleLevel <= 3 ? (
+                        <Button onClick={() => void handleOpenStationAuthorizationDialog(person as unknown as Record<string, unknown>)} type="button" variant="outline" className="h-9 border-cyan-400/20 bg-cyan-400/10 text-[9px] font-black uppercase text-cyan-100">
+                          <ShieldCheck className="w-3.5 h-3.5 mr-1" /> {roleLevel === 1 ? "Puestos" : "Operaciones"}
+                        </Button>
+                      ) : null}
+                      {roleLevel === 1 ? (
+                        <Button onClick={() => handleOpenCredentialDialog(person as unknown as Record<string, unknown>)} type="button" variant="outline" className="h-9 border-white/15 text-[9px] font-black uppercase text-white">
+                          <SmartphoneNfc className="w-3.5 h-3.5 mr-1" /> Credencial
+                        </Button>
+                      ) : null}
+                      <Button onClick={() => openOfficerProfile(person as unknown as Record<string, unknown>)} type="button" variant="outline" className="h-9 border-white/15 text-[9px] font-black uppercase text-white">
+                        Ver detalle
+                      </Button>
+                      <Button onClick={() => void handleUpdateStatus(String(person.id ?? ""), active ? "Inactivo" : "Activo")} type="button" variant="outline" className={`h-9 text-[9px] font-black uppercase ${active ? "border-red-400/20 text-red-200" : "border-emerald-400/20 text-emerald-200"}`}>
+                        {active ? "Pausar" : "Activar"}
+                      </Button>
+                    </div>
+                  </div>
+                )
+                    })}
+                    </div>
+                  ) : null}
+                </section>
+              ))}
+            </div>
+            <div className="hidden overflow-x-auto xl:block">
               {loading ? (
                 <div className="p-20 flex justify-center">
                   <Loader2 className="w-8 h-8 animate-spin text-primary" />
@@ -1762,8 +2073,22 @@ export default function PersonnelPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filteredPersonnel.length > 0 ? (
-                      filteredPersonnel.map((p) => (
+                    {personnelGroups.length > 0 ? (
+                      personnelGroups.map((group) => (
+                        <Fragment key={group.roleLevel}>
+                            <TableRow className="border-white/10 bg-primary/[0.06]">
+                              <TableCell colSpan={8} className="py-2 px-4 md:px-6">
+                                <button type="button" onClick={() => togglePersonnelGroup(group.roleLevel)} className="flex w-full items-center gap-3 text-left">
+                                  <span className="text-[10px] font-black uppercase tracking-[0.18em] text-primary">
+                                    {group.label}
+                                  </span>
+                                  <div className="h-px flex-1 bg-primary/15" />
+                                  <span className="text-[10px] font-black text-white/40">{group.people.length}</span>
+                                  {expandedPersonnelGroups.has(group.roleLevel) ? <ChevronUp className="h-4 w-4 text-white/55" /> : <ChevronDown className="h-4 w-4 text-white/55" />}
+                                </button>
+                              </TableCell>
+                            </TableRow>
+                          {expandedPersonnelGroups.has(group.roleLevel) ? group.people.map((p) => (
                         <TableRow key={p.id} className="border-white/5 hover:bg-white/[0.02] group h-20">
                           {(() => {
                             const attendance = attendanceByOfficer.get(String(p.id ?? ""))
@@ -1944,6 +2269,8 @@ export default function PersonnelPage() {
                             )
                           })()}
                         </TableRow>
+                          )) : null}
+                        </Fragment>
                       ))
                     ) : (
                       <TableRow>
@@ -1956,6 +2283,18 @@ export default function PersonnelPage() {
                 </Table>
               )}
             </div>
+            {canLoadMorePersonnel ? (
+              <div className="border-t border-white/5 px-4 py-4 text-center">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-10 border-white/15 text-white hover:bg-white/10 font-black uppercase text-[10px]"
+                  onClick={() => setVisiblePersonnelLimit((current) => current + PERSONNEL_RENDER_PAGE_SIZE)}
+                >
+                  Mostrar {Math.min(PERSONNEL_RENDER_PAGE_SIZE, filteredPersonnel.length - renderedPersonnel.length)} más
+                </Button>
+              </div>
+            ) : null}
           </CardContent>
         </Card>
       </div>

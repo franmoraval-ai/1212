@@ -27,23 +27,64 @@ create unique index if not exists idx_attendance_logs_station_open_shift
 alter table public.attendance_logs enable row level security;
 
 drop policy if exists attendance_logs_select_authenticated on public.attendance_logs;
-create policy attendance_logs_select_authenticated
+drop policy if exists attendance_logs_select_scoped on public.attendance_logs;
+create policy attendance_logs_select_scoped
   on public.attendance_logs
   for select
   to authenticated
-  using (public.app_is_active_user());
+  using (
+    public.app_is_active_user()
+    and (
+      public.app_is_role(4)
+      or public.app_matches_current_user(officer_user_id::text)
+      or public.app_matches_current_user(officer_email)
+      or public.app_matches_current_user(created_by_device_user_id::text)
+      or public.app_matches_current_user(created_by_device_email)
+      or public.app_matches_assigned_scope(station_label)
+      or public.app_matches_assigned_scope(station_post_name)
+    )
+  );
 
 drop policy if exists attendance_logs_insert_authenticated on public.attendance_logs;
-create policy attendance_logs_insert_authenticated
+drop policy if exists attendance_logs_insert_owner on public.attendance_logs;
+create policy attendance_logs_insert_owner
   on public.attendance_logs
   for insert
   to authenticated
-  with check (public.app_is_active_user());
+  with check (
+    public.app_is_active_user()
+    and (
+      public.app_is_role(4)
+      or public.app_matches_current_user(officer_user_id::text)
+      or public.app_matches_current_user(officer_email)
+      or public.app_matches_current_user(created_by_device_user_id::text)
+      or public.app_matches_current_user(created_by_device_email)
+    )
+  );
 
 drop policy if exists attendance_logs_update_authenticated on public.attendance_logs;
-create policy attendance_logs_update_authenticated
+drop policy if exists attendance_logs_update_owner on public.attendance_logs;
+create policy attendance_logs_update_owner
   on public.attendance_logs
   for update
   to authenticated
-  using (public.app_is_active_user())
-  with check (public.app_is_active_user());
+  using (
+    public.app_is_active_user()
+    and (
+      public.app_is_role(4)
+      or public.app_matches_current_user(officer_user_id::text)
+      or public.app_matches_current_user(officer_email)
+      or public.app_matches_current_user(created_by_device_user_id::text)
+      or public.app_matches_current_user(created_by_device_email)
+    )
+  )
+  with check (
+    public.app_is_active_user()
+    and (
+      public.app_is_role(4)
+      or public.app_matches_current_user(officer_user_id::text)
+      or public.app_matches_current_user(officer_email)
+      or public.app_matches_current_user(created_by_device_user_id::text)
+      or public.app_matches_current_user(created_by_device_email)
+    )
+  );

@@ -33,10 +33,11 @@ vi.mock("@/lib/supervision-visibility", () => ({
   canViewSupervisionRecord: canViewSupervisionRecordMock,
 }))
 
-import { GET, PATCH } from "@/app/api/supervision-findings/route"
+import { DELETE, GET, PATCH } from "@/app/api/supervision-findings/route"
 
 function createAdminStub(visibleOverrides: Record<string, unknown> = {}) {
   const updates: unknown[] = []
+  const deletes: unknown[] = []
   const rows = [
     {
       id: "finding-visible",
@@ -73,11 +74,17 @@ function createAdminStub(visibleOverrides: Record<string, unknown> = {}) {
         updates.push(values)
         return builder
       }),
+      delete: vi.fn(() => ({
+        eq: vi.fn(async (column: string, value: string) => {
+          deletes.push({ table, column, value })
+          return { error: null }
+        }),
+      })),
       then: (resolve: (value: { error: null }) => unknown) => Promise.resolve(resolve({ error: null })),
     }
     return builder
   })
-  return { from, updates }
+  return { from, updates, deletes }
 }
 
 describe("/api/supervision-findings", () => {
@@ -268,6 +275,50 @@ describe("/api/supervision-findings", () => {
       due_at: "2026-08-30T23:59:59.000Z",
     }))
     expect(sendPushToUserIdsMock).not.toHaveBeenCalled()
+  })
+
+  it("allows L4 to delete a finding and audits the action", async () => {
+    const admin = createAdminStub()
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin,
+      actor: { uid: "auth-l4", userId: "local-l4", email: "director@demo.test", assigned: "", roleLevel: 4 },
+      error: null,
+      status: 200,
+    })
+
+    const response = await DELETE(new Request("http://localhost/api/supervision-findings", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ finding_id: "finding-visible" }),
+    }))
+
+    expect(response.status).toBe(200)
+    expect(admin.deletes).toContainEqual({ table: "supervision_findings", column: "id", value: "finding-visible" })
+    expect(writeAuditEventMock).toHaveBeenCalledWith(
+      admin,
+      expect.objectContaining({ roleLevel: 4 }),
+      expect.objectContaining({ action: "supervision_finding.deleted", resourceId: "finding-visible" }),
+      expect.any(Request)
+    )
+  })
+
+  it("rejects deleting a finding below L4", async () => {
+    const admin = createAdminStub()
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin,
+      actor: { uid: "auth-l3", userId: "local-l3", email: "manager@demo.test", assigned: "BCR | Casa Pavas", roleLevel: 3 },
+      error: null,
+      status: 200,
+    })
+
+    const response = await DELETE(new Request("http://localhost/api/supervision-findings", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ finding_id: "finding-visible" }),
+    }))
+
+    expect(response.status).toBe(403)
+    expect(admin.deletes).toEqual([])
   })
 
   it("rejects an impossible calendar date", async () => {

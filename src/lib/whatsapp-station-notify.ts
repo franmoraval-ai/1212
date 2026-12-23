@@ -31,7 +31,26 @@ async function resolveOperationCatalogId(admin: SupabaseClient, operationName: s
   return null
 }
 
-// Notifies the L2 account manager + their L3 for a station; falls back to all L4 if no mapping exists.
+type StationAuthorizationRow = {
+  officer_user_id?: string | null
+  valid_from?: string | null
+  valid_to?: string | null
+  officer?: { role_level?: number | null; status?: string | null } | Array<{ role_level?: number | null; status?: string | null }> | null
+}
+
+function isCurrentAuthorization(row: StationAuthorizationRow, now = Date.now()) {
+  const validFrom = row.valid_from ? new Date(row.valid_from).getTime() : null
+  const validTo = row.valid_to ? new Date(row.valid_to).getTime() : null
+  if (validFrom && Number.isFinite(validFrom) && validFrom > now) return false
+  if (validTo && Number.isFinite(validTo) && validTo < now) return false
+
+  const officer = Array.isArray(row.officer) ? row.officer[0] : row.officer
+  const roleLevel = Number(officer?.role_level ?? 0)
+  const status = String(officer?.status ?? "").trim().toLowerCase()
+  return roleLevel >= 2 && roleLevel <= 3 && ["activo", "active"].includes(status)
+}
+
+// Notifies the station's L2/L3 owners and always includes L4 for operational visibility.
 export async function notifyStationManagers(
   admin: SupabaseClient,
   input: {
@@ -64,19 +83,25 @@ export async function notifyStationManagers(
     }
 
     if (recipientIds.size === 0) {
-      const { data: directors } = await admin.from("users").select("id").eq("role_level", 4)
-      for (const row of (directors ?? []) as { id: string }[]) recipientIds.add(row.id)
+      const { data: authorizations } = await admin
+        .from("station_officer_authorizations")
+        .select("officer_user_id,valid_from,valid_to,officer:officer_user_id(role_level,status)")
+        .eq("operation_catalog_id", catalogId)
+        .eq("is_active", true)
+
+      for (const row of (authorizations ?? []) as StationAuthorizationRow[]) {
+        if (row.officer_user_id && isCurrentAuthorization(row)) recipientIds.add(row.officer_user_id)
+      }
     }
+
+    const { data: directors } = await admin.from("users").select("id").eq("role_level", 4)
+    for (const row of (directors ?? []) as { id: string }[]) recipientIds.add(row.id)
 
     let notified = 0
     for (const userId of recipientIds) {
-      const result = await enqueueWhatsappMessageForUserId(
-        admin,
-        userId,
-        input.message,
-        input.context,
-        input.metadata
-      )
+      const result = input.metadata
+        ? await enqueueWhatsappMessageForUserId(admin, userId, input.message, input.context, input.metadata)
+        : await enqueueWhatsappMessageForUserId(admin, userId, input.message, input.context)
       if (result.queued) notified += 1
     }
     return { notified }

@@ -9,6 +9,7 @@ import {
   sendRoundEventForSessionWithOffline,
   startRoundSessionWithOffline,
 } from "@/lib/offline-round-session-ops"
+import { setOfflineOwner } from "@/lib/offline-owner"
 
 type SupabaseAuthStub = {
   getSession: ReturnType<typeof vi.fn>
@@ -17,7 +18,7 @@ type SupabaseAuthStub = {
 
 function createSupabaseStub() {
   const auth: SupabaseAuthStub = {
-    getSession: vi.fn(async () => ({ data: { session: { access_token: "token-123" } } })),
+    getSession: vi.fn(async () => ({ data: { session: { access_token: "token-123", user: { id: "auth-user-1" } } } })),
     refreshSession: vi.fn(async () => ({ data: { session: { access_token: "token-123" } } })),
   }
 
@@ -29,6 +30,7 @@ function createSupabaseStub() {
 describe("offline round session ops", () => {
   beforeEach(() => {
     window.localStorage.clear()
+    setOfflineOwner("auth-user-1")
     vi.restoreAllMocks()
     Object.defineProperty(window.navigator, "onLine", {
       configurable: true,
@@ -56,6 +58,28 @@ describe("offline round session ops", () => {
     expect(getOfflineRoundSessionQueueSize()).toBe(1)
   })
 
+  it("queues a round start when an offline session refresh has no session", async () => {
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false })
+    const supabase = {
+      auth: {
+        getSession: vi.fn(async () => ({
+          data: { session: null },
+          error: { name: "AuthRetryableFetchError" },
+        })),
+        refreshSession: vi.fn(async () => ({ data: { session: null }, error: null })),
+      },
+    } as unknown as Parameters<typeof startRoundSessionWithOffline>[0]
+
+    const result = await startRoundSessionWithOffline(supabase, {
+      roundId: "round-refresh-error",
+      startedAt: "2026-03-31T10:00:00.000Z",
+      checkpointsTotal: 1,
+    })
+
+    expect(result).toMatchObject({ ok: true, queued: true })
+    expect(getOfflineRoundSessionQueueSize()).toBe(1)
+  })
+
   it("queues checkpoint events against a local offline session", async () => {
     const supabase = createSupabaseStub()
     const localSessionId = createOfflineRoundSessionId()
@@ -71,6 +95,22 @@ describe("offline round session ops", () => {
 
     expect(result.ok).toBe(true)
     expect(result.queued).toBe(true)
+    expect(getOfflineRoundSessionQueueSize()).toBe(1)
+  })
+
+  it("isolates queued round operations and session maps by owner", async () => {
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false })
+    const supabase = createSupabaseStub()
+    await startRoundSessionWithOffline(supabase, {
+      roundId: "round-owner-a",
+      startedAt: "2026-03-31T10:00:00.000Z",
+      checkpointsTotal: 1,
+    })
+
+    setOfflineOwner("auth-user-2")
+    expect(getOfflineRoundSessionQueueSize()).toBe(0)
+    await expect(flushOfflineRoundSessionOperations(supabase)).resolves.toMatchObject({ synced: 0, pending: 0 })
+    setOfflineOwner("auth-user-1")
     expect(getOfflineRoundSessionQueueSize()).toBe(1)
   })
 

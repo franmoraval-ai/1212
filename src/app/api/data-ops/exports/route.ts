@@ -3,6 +3,7 @@ import { writeAuditEvent } from "@/lib/audit-log"
 import { getAuthenticatedActor, hasCustomPermission, isDirector } from "@/lib/server-auth"
 import {
   buildExportPayload,
+  enrichDataOpsRowsForExport,
   fetchDataOpsRows,
   getExportLimitHelp,
   isDataOpsEntity,
@@ -65,7 +66,8 @@ export async function POST(request: Request) {
 
     try {
       const rows = await fetchDataOpsRows(admin, entityType, source, filters)
-      const payload = await buildExportPayload(entityType, source, format, rows)
+      const exportRows = await enrichDataOpsRowsForExport(admin, entityType, rows)
+      const payload = await buildExportPayload(entityType, source, format, exportRows)
 
       const { error: updateError } = await admin
         .from("data_export_jobs")

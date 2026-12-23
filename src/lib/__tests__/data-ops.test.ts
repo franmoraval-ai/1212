@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { describe, expect, it, vi } from "vitest"
-import { buildExportPayload, fetchDataOpsRows } from "@/lib/data-ops"
+import { buildExportPayload, enrichDataOpsRowsForExport, fetchDataOpsRows } from "@/lib/data-ops"
 
 describe("fetchDataOpsRows", () => {
   it("paginates beyond Supabase's 1,000-row response ceiling", async () => {
@@ -99,5 +99,28 @@ describe("fetchDataOpsRows", () => {
     expect(csv).toContain("1-1234-5678")
     expect(csv).not.toContain("PHOTO_BINARY")
     expect(csv).not.toContain("EVIDENCE_BINARY")
+  })
+
+  it("resolves supervisor IDs to names for exports", async () => {
+    const query = {
+      in: vi.fn(() => Promise.resolve({
+        data: [{ id: "supervisor-1", email: "jason@example.com", first_name: "Jason Mora" }],
+        error: null,
+      })),
+    }
+    const admin = {
+      from: vi.fn(() => ({
+        select: vi.fn(() => query),
+      })),
+    } as unknown as SupabaseClient
+
+    const rows = await enrichDataOpsRowsForExport(admin, "supervisions", [{
+      id: "sup-1",
+      supervisor_id: "supervisor-1",
+    }])
+    const payload = await buildExportPayload("supervisions", "live", "csv", rows)
+
+    expect(String(payload.content)).toContain("Jason Mora")
+    expect(String(payload.content)).not.toContain(",supervisor-1,")
   })
 })

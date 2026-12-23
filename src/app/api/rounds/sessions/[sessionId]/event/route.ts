@@ -3,6 +3,16 @@ import { NextResponse } from "next/server"
 import { getAuthorizedRoundSession } from "@/lib/round-session-access"
 import { getAuthenticatedActor } from "@/lib/server-auth"
 
+function isUniqueViolation(error: { code?: string; message?: string } | null) {
+  return error?.code === "23505" || String(error?.message ?? "").toLowerCase().includes("duplicate")
+}
+
+function isSameInstant(left: string | null, right: string) {
+  const leftTime = Date.parse(left ?? "")
+  const rightTime = Date.parse(right)
+  return Number.isFinite(leftTime) && leftTime === rightTime
+}
+
 function normalizeNumber(value: unknown) {
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : null
@@ -50,6 +60,7 @@ export async function POST(request: Request, context: { params: Promise<{ sessio
       insideGeofence?: boolean
       fraudFlag?: string | null
       capturedAt?: string
+      idempotencyKey?: string
     }
 
     const roundId = String(body.roundId ?? "").trim()
@@ -71,6 +82,8 @@ export async function POST(request: Request, context: { params: Promise<{ sessio
     const token = String(body.token ?? "").trim()
     const tokenHash = token ? createHash("sha256").update(token).digest("hex") : null
     const capturedAt = String(body.capturedAt ?? "").trim() || new Date().toISOString()
+    const idempotencyKey = String(body.idempotencyKey ?? "").trim()
+    if (idempotencyKey.length > 128) return NextResponse.json({ error: "idempotencyKey inválida." }, { status: 400 })
     const lat = normalizeNumber(body.lat)
     const lng = normalizeNumber(body.lng)
     const accuracy = normalizeNumber(body.accuracy)
@@ -89,9 +102,22 @@ export async function POST(request: Request, context: { params: Promise<{ sessio
       inside_geofence: typeof body.insideGeofence === "boolean" ? body.insideGeofence : null,
       fraud_flag: String(body.fraudFlag ?? "").trim() || null,
       captured_at: capturedAt,
+      idempotency_key: idempotencyKey || null,
     }
 
     const { error: insertError } = await admin.from("round_checkpoint_events").insert(payload)
+    if (insertError && idempotencyKey && isUniqueViolation(insertError)) {
+      const { data: existing } = await admin.from("round_checkpoint_events")
+        .select("session_id,round_id,checkpoint_id,event_type,captured_at")
+        .eq("session_id", cleanSessionId)
+        .eq("idempotency_key", idempotencyKey)
+        .maybeSingle<{ session_id: string; round_id: string; checkpoint_id: string; event_type: string; captured_at: string }>()
+      if (existing && existing.session_id === cleanSessionId && existing.round_id === roundId && existing.checkpoint_id === checkpointId && existing.event_type === eventType && isSameInstant(existing.captured_at, capturedAt)) {
+        return NextResponse.json({ ok: true, idempotent: true })
+      }
+      return NextResponse.json({ error: "La clave de idempotencia no coincide con el evento original." }, { status: 409 })
+    }
+
     if (insertError) {
       return NextResponse.json({ error: insertError.message }, { status: 500 })
     }

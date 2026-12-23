@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server"
 import { AUTH_ROUTE_TIMEOUT_MS, isAuthTimeoutError } from "@/lib/auth-route-timeout"
-import { buildAuthRateLimitKey, consumeAuthRateLimit, readAuthRateLimitConfig } from "@/lib/auth-rate-limit"
+import { consumeAuthRateLimit, readAuthRateLimitConfig } from "@/lib/auth-rate-limit"
 import { logSecurityEvent } from "@/lib/security-telemetry"
-
-const ALLOWED_EMAIL_DOMAINS = ["gmail.com", "hoseguridacr.com", "hoseguridad.com"]
 
 function getDomain(email: string) {
   return email.toLowerCase().split("@")[1] ?? ""
@@ -29,13 +27,14 @@ export async function POST(request: Request) {
     })
 
     if (rateLimitConfig.enabled) {
-      const rateLimit = consumeAuthRateLimit({
-        key: buildAuthRateLimitKey(request, "auth-login", email),
+      const rateLimit = await consumeAuthRateLimit({
+        request, scope: "auth-login", identity: email,
         limit: rateLimitConfig.limit,
         windowMs: rateLimitConfig.windowMs,
       })
 
       if (!rateLimit.ok) {
+        if (rateLimit.unavailable) return NextResponse.json({ error: "El control de seguridad no está disponible. Intente nuevamente." }, { status: 503 })
         logSecurityEvent(request, {
           event: "auth.login.rate_limited",
           severity: "warn",
@@ -53,10 +52,6 @@ export async function POST(request: Request) {
           }
         )
       }
-    }
-
-    if (!ALLOWED_EMAIL_DOMAINS.includes(getDomain(email))) {
-      return NextResponse.json({ error: "Dominio de correo no permitido." }, { status: 400 })
     }
 
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
