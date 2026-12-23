@@ -48,6 +48,7 @@ const SUPERVISION_DIRECTOR_PATCH_FIELDS = new Set([
   "status",
   "observations",
 ])
+const SUPERVISION_FINDING_PATCH_FIELDS = new Set(["finding_id", "status", "corrective_action"])
 const CONTRADICTORY_NOVELTY_OBSERVATIONS = new Set([
   "sin novedad",
   "todo en orden",
@@ -449,9 +450,24 @@ export async function POST(request: Request) {
   if (!actor || !admin) {
     return NextResponse.json({ error: error ?? "No autenticado." }, { status })
   }
+  if (Number(actor.roleLevel ?? 0) < 2) {
+    return NextResponse.json({ error: "Solo L2-L4 puede crear supervisiones." }, { status: 403 })
+  }
 
   try {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+    const allowedCreateFields = new Set([
+      "id", "operation_name", "officer_registry_id", "officer_user_id", "officer_name",
+      "type", "id_number", "officer_phone", "weapon_model", "weapon_serial",
+      "review_post", "lugar", "property_details", "photos", "created_at", "status",
+      "checklist", "checklist_reasons", "checklist_version", "finding_required",
+      "corrected_onsite", "follow_up_required", "observations", "gps",
+      "evidence_bundle", "geo_risk", "findings",
+    ])
+    const unknownField = Object.keys(body).find((field) => !allowedCreateFields.has(field))
+    if (unknownField) {
+      return NextResponse.json({ error: `Campo no permitido: ${unknownField}.` }, { status: 400 })
+    }
     const rawFindings = body.findings
     const row: Record<string, unknown> = {
       ...body,
@@ -579,6 +595,10 @@ export async function PATCH(request: Request) {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
     const findingId = normalizeText(body.finding_id)
     if (findingId) {
+      const fieldError = Object.keys(body).find((field) => !SUPERVISION_FINDING_PATCH_FIELDS.has(field))
+      if (fieldError) {
+        return NextResponse.json({ error: `Campo no permitido: ${fieldError}.` }, { status: 400 })
+      }
       const { data: finding, error: findingReadError } = await admin
         .from("supervision_findings")
         .select("id,supervision_id,status")
@@ -711,6 +731,10 @@ export async function DELETE(request: Request) {
 
   try {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+    const fieldError = Object.keys(body).find((field) => field !== "id")
+    if (fieldError) {
+      return NextResponse.json({ error: `Campo no permitido: ${fieldError}.` }, { status: 400 })
+    }
     const id = normalizeText(body.id)
     if (!id) {
       return NextResponse.json({ error: "Falta id." }, { status: 400 })

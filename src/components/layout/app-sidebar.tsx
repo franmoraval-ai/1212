@@ -1,6 +1,7 @@
 
 "use client"
 
+import { useMemo, useState } from "react"
 import {
   LayoutDashboard,
   Route,
@@ -15,7 +16,8 @@ import {
   UserPlus,
   Building2,
   DatabaseZap,
-  BookText
+  BookText,
+  ChevronDown,
 } from "lucide-react"
 import Image from "next/image"
 import Link from "next/link"
@@ -27,6 +29,9 @@ import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
@@ -54,6 +59,13 @@ const navItems = [
   { icon: DatabaseZap, label: "Centro de Datos", href: "/data-center", minLevel: 4, enabled: moduleFlags.dataCenter, requiredPermission: "data_ops_manage" as CustomPermission },
 ]
 
+const navGroups = [
+  { id: "overview", label: "Vista general", hrefs: ["/overview", "/map"] },
+  { id: "operations", label: "Operación", hrefs: ["/station", "/visitors", "/rounds", "/incidents", "/internal-notes", "/shift-book", "/weapon-control"] },
+  { id: "supervision", label: "Supervisión", hrefs: ["/supervision", "/supervision-findings", "/supervision-agrupada"] },
+  { id: "management", label: "Gestión", hrefs: ["/operations", "/weapons", "/auditoria-gerencial", "/personnel", "/data-center"] },
+] as const
+
 export function AppSidebar() {
   const router = useRouter()
   const pathname = usePathname()
@@ -80,6 +92,11 @@ export function AppSidebar() {
     }
     return item
   })
+  const [collapsedGroups, setCollapsedGroups] = useState<string[]>([])
+  const groupedItems = useMemo(() => navGroups.map((group) => ({
+    ...group,
+    items: group.hrefs.flatMap((href) => visibleNavItems.filter((item) => item.href === href)),
+  })).filter((group) => group.items.length > 0), [visibleNavItems])
 
   const handleSignOut = async () => {
     router.replace("/logout")
@@ -109,33 +126,60 @@ export function AppSidebar() {
         </div>
       </SidebarHeader>
       <SidebarSeparator className="opacity-5 mx-6" />
-      <SidebarContent className="px-3 pt-6">
-        <SidebarMenu>
-          {visibleNavItems.map((item) => {
-            const isActive = pathname === item.href
-            return (
-              <SidebarMenuItem key={item.label}>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isActive}
-                  tooltip={item.label}
-                  className={`h-11 transition-all duration-200 mb-1 rounded-md ${
-                    isActive 
-                      ? "bg-white/5 text-primary" 
-                      : "text-muted-foreground hover:text-white hover:bg-white/[0.03]"
-                  }`}
+      <SidebarContent className="px-3 pt-4">
+        {groupedItems.map((group) => {
+          const containsActiveRoute = group.items.some((item) => pathname === item.href)
+          const isCollapsed = !containsActiveRoute && collapsedGroups.includes(group.id)
+          return (
+            <SidebarGroup key={group.id} className="p-0 pb-2">
+              <SidebarGroupLabel asChild>
+                <button
+                  type="button"
+                  className="flex w-full items-center justify-between px-3 py-2 text-[9px] font-black uppercase tracking-[0.18em] text-white/35 hover:text-white/60"
+                  onClick={() => setCollapsedGroups((current) =>
+                    current.includes(group.id)
+                      ? current.filter((id) => id !== group.id)
+                      : [...current, group.id]
+                  )}
+                  aria-expanded={!isCollapsed}
                 >
-                  <Link href={item.href} className="flex items-center gap-3">
-                    <item.icon className={`w-4 h-4 ${isActive ? "text-primary" : "text-muted-foreground/60"}`} />
-                    <span className="font-semibold text-xs group-data-[collapsible=icon]:hidden">
-                      {item.label}
-                    </span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            )
-          })}
-        </SidebarMenu>
+                  <span className="group-data-[collapsible=icon]:hidden">{group.label}</span>
+                  <ChevronDown className={`size-3 transition-transform group-data-[collapsible=icon]:hidden ${isCollapsed ? "-rotate-90" : ""}`} />
+                </button>
+              </SidebarGroupLabel>
+              {!isCollapsed ? (
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    {group.items.map((item) => {
+                      const isActive = pathname === item.href
+                      return (
+                        <SidebarMenuItem key={item.label}>
+                          <SidebarMenuButton
+                            asChild
+                            isActive={isActive}
+                            tooltip={item.label}
+                            className={`mb-0.5 h-10 rounded-md transition-all duration-200 ${
+                              isActive
+                                ? "border border-primary/15 bg-primary/10 text-primary"
+                                : "text-muted-foreground hover:bg-white/[0.04] hover:text-white"
+                            }`}
+                          >
+                            <Link href={item.href} className="flex items-center gap-3">
+                              <item.icon className={`size-4 ${isActive ? "text-primary" : "text-muted-foreground/60"}`} />
+                              <span className="text-xs font-semibold group-data-[collapsible=icon]:hidden">
+                                {item.label}
+                              </span>
+                            </Link>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      )
+                    })}
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              ) : null}
+            </SidebarGroup>
+          )
+        })}
       </SidebarContent>
       <SidebarFooter className="p-6">
         <SidebarMenu>

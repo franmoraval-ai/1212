@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { useStationShift } from "@/components/layout/station-shift-provider"
 import { useStationWorkspaceData } from "@/hooks/use-station-workspace-data"
 import { useSupabase, useUser } from "@/supabase"
+import { PageHeader } from "@/components/layout/page-header"
 
 type RoundRow = {
   id: string
@@ -138,23 +139,20 @@ export default function StationWorkspacePage() {
 
   return (
     <div className="p-4 sm:p-6 md:p-10 max-w-7xl mx-auto space-y-6 animate-in fade-in duration-300">
-      <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-        <div className="space-y-1">
-          <h1 className="text-2xl sm:text-3xl md:text-4xl font-black tracking-tighter uppercase text-white italic">PUESTO ACTIVO</h1>
-          <p className="text-muted-foreground text-xs md:text-sm font-medium tracking-tight opacity-70">
-            Centro operativo del puesto para ejecutar rondas, novedades y control del turno.
-          </p>
-        </div>
-        {isL1Operator ? (
+      <PageHeader
+        eyebrow="Centro operativo L1"
+        title="Puesto activo"
+        description="Ejecute rondas, novedades y control del turno desde el contexto autorizado de este dispositivo."
+        actions={isL1Operator ? (
           <Button type="button" variant="outline" className="border-white/20 text-white hover:bg-white/10" onClick={openShiftDialog}>
-            <UserRound className="w-4 h-4 mr-2" /> {activeOfficerName ? "Cambiar turno" : "Abrir turno"}
+            <UserRound className="w-4 h-4" /> {activeOfficerName ? "Cambiar turno" : "Abrir turno"}
           </Button>
-        ) : null}
-      </div>
+        ) : undefined}
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] lg:grid-cols-[320px_1fr] gap-4 md:gap-6">
-        <Card className="bg-[#0c0c0c] border-white/5">
-          <CardHeader>
+        <Card className="border-white/10 bg-[#0c0c0c] shadow-[0_18px_50px_rgba(0,0,0,0.2)]">
+          <CardHeader className="border-b border-white/5">
             <CardTitle className="text-sm font-black uppercase tracking-wider text-white">Estado del puesto</CardTitle>
             <CardDescription className="text-white/60 text-xs">Identidad operativa actual del dispositivo.</CardDescription>
           </CardHeader>

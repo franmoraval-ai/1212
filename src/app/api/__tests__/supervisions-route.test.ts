@@ -242,6 +242,53 @@ describe("/api/supervisions", () => {
     }))
   })
 
+  it("rejects supervision creation from L1", async () => {
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: createAdminStub().client,
+      actor: {
+        uid: "auth-l1",
+        userId: "local-l1",
+        email: "oficial@demo.test",
+        roleLevel: 1,
+        customPermissions: [],
+      },
+      error: null,
+      status: 200,
+    })
+
+    const response = await POST(new Request("http://localhost/api/supervisions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ operation_name: "BCR", review_post: "Casa Pavas", type: "Propiedad" }),
+    }))
+
+    expect(response.status).toBe(403)
+  })
+
+  it("rejects unknown supervision create fields", async () => {
+    getAuthenticatedActorMock.mockResolvedValue({
+      admin: createAdminStub().client,
+      actor: {
+        uid: "auth-l2",
+        userId: "local-l2",
+        email: "owner@demo.test",
+        roleLevel: 2,
+        customPermissions: [],
+      },
+      error: null,
+      status: 200,
+    })
+
+    const response = await POST(new Request("http://localhost/api/supervisions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ operation_name: "BCR", review_post: "Casa Pavas", created_by: "attacker" }),
+    }))
+
+    expect(response.status).toBe(400)
+    await expect(response.json()).resolves.toMatchObject({ error: "Campo no permitido: created_by." })
+  })
+
   it("rejects a new supervision without a registered officer UUID", async () => {
     const admin = createAdminStub()
     getAuthenticatedActorMock.mockResolvedValue({

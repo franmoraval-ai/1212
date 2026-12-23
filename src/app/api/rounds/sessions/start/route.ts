@@ -5,6 +5,14 @@ import { isStationProfilesSchemaMissing, loadStationProfileForStation } from "@/
 import { getAuthenticatedActor } from "@/lib/server-auth"
 import { validateStationDevice, type StationDeviceRecord } from "@/lib/station-devices"
 import { loadActiveStationShift, type ActiveStationShift } from "@/lib/active-station-shift"
+import { normalizeRoundCheckpointDefinitions } from "@/lib/round-evidence"
+import { validateAllowedPayloadFields } from "@/lib/api-payload"
+
+const ROUND_SESSION_START_FIELDS = new Set([
+  "localSessionId", "roundId", "roundName", "postName", "attendanceLogId", "officerId",
+  "officerName", "supervisorId", "startedAt", "expectedEndAt",
+  "checkpointsTotal", "idempotencyKey",
+])
 
 function isActiveRoundStatus(value: unknown) {
   const normalized = String(value ?? "").trim().toLowerCase()
@@ -28,7 +36,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: error ?? "No autenticado." }, { status })
     }
 
-    const body = (await request.json()) as {
+    const bodyRecord = (await request.json()) as Record<string, unknown>
+    const fieldError = validateAllowedPayloadFields(bodyRecord, ROUND_SESSION_START_FIELDS)
+    if (fieldError) return NextResponse.json({ error: fieldError }, { status: 400 })
+    const body = bodyRecord as {
       roundId?: string
       roundName?: string
       postName?: string
@@ -49,10 +60,10 @@ export async function POST(request: Request) {
 
     const { data: round, error: roundError } = await admin
       .from("rounds")
-      .select("id, name, post, status")
+      .select("id, name, post, status, checkpoints")
       .eq("id", roundId)
       .limit(1)
-      .maybeSingle<{ id: string; name: string | null; post: string | null; status: string | null }>()
+      .maybeSingle<{ id: string; name: string | null; post: string | null; status: string | null; checkpoints?: unknown }>()
 
     if (roundError) {
       return NextResponse.json({ error: "No se pudo validar la ronda." }, { status: 500 })
@@ -120,13 +131,17 @@ export async function POST(request: Request) {
       activeShift = activeShiftResult.shift
     }
 
-    const startedAt = String(body.startedAt ?? "").trim() || new Date().toISOString()
-    const checkpointsTotal = Number(body.checkpointsTotal ?? 0)
+    const requestedStartedAt = String(body.startedAt ?? "").trim()
+    if (requestedStartedAt && !Number.isFinite(Date.parse(requestedStartedAt))) {
+      return NextResponse.json({ error: "startedAt debe ser una fecha válida." }, { status: 400 })
+    }
+    const startedAt = requestedStartedAt || new Date().toISOString()
+    const checkpointsTotal = normalizeRoundCheckpointDefinitions(round.checkpoints).length
     const idempotencyKey = String(body.idempotencyKey ?? "").trim()
     if (idempotencyKey.length > 128) return NextResponse.json({ error: "idempotencyKey inválida." }, { status: 400 })
 
     const effectiveOfficerId = activeShift?.officerUserId || actor.uid
-    const effectiveOfficerName = activeShift?.officerName || String(body.officerName ?? actor.firstName ?? actor.email).trim() || actor.email
+    const effectiveOfficerName = activeShift?.officerName || String(actor.firstName ?? actor.email).trim() || actor.email
 
     const findLegacySession = async () => admin
       .from("round_sessions")
@@ -145,8 +160,8 @@ export async function POST(request: Request) {
 
     const payload = {
       round_id: roundId,
-      round_name: String(body.roundName ?? "").trim() || String(round.name ?? "").trim() || null,
-      post_name: String(body.postName ?? "").trim() || String(round.post ?? "").trim() || null,
+      round_name: String(round.name ?? "").trim() || null,
+      post_name: String(round.post ?? "").trim() || null,
       officer_id: effectiveOfficerId,
       officer_name: effectiveOfficerName,
       supervisor_id: null,
@@ -156,7 +171,7 @@ export async function POST(request: Request) {
       status: "in_progress",
       started_at: startedAt,
       expected_end_at: String(body.expectedEndAt ?? "").trim() || null,
-      checkpoints_total: Number.isFinite(checkpointsTotal) ? Math.max(0, Math.floor(checkpointsTotal)) : 0,
+      checkpoints_total: checkpointsTotal,
       checkpoints_completed: 0,
       last_scan_at: startedAt,
       updated_at: new Date().toISOString(),

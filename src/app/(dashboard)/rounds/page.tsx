@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Progress } from "@/components/ui/progress"
 import { Textarea } from "@/components/ui/textarea"
+import { PageHeader } from "@/components/layout/page-header"
 
 import { useStationShift } from "@/components/layout/station-shift-provider"
 import { useRoundBulletinDraft } from "@/hooks/use-round-bulletin-draft"
@@ -2283,27 +2284,19 @@ export default function RoundBulletinPage() {
 
   return (
     <div className="p-4 sm:p-6 md:p-10 max-w-7xl mx-auto space-y-8 animate-in fade-in duration-300">
-      <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-        <div className="space-y-1">
-          <h1 className="text-2xl sm:text-3xl md:text-4xl font-black tracking-tighter uppercase text-white italic">BOLETA DE RONDA</h1>
-          <p className="text-muted-foreground text-xs md:text-sm font-medium tracking-tight opacity-70">
-            Ejecucion independiente de rondas por escaneo QR/NFC de checkpoints.
-          </p>
-          {isL1Operator ? (
-            <p className="text-[10px] uppercase font-black tracking-wide text-cyan-300">Modo rapido L1 activo</p>
-          ) : null}
-        </div>
-        {canManageRoundDefinitions ? (
-          <Button asChild className="h-10 bg-primary text-black font-black uppercase gap-2">
-            <Link href="/rounds/new">
-              <Plus className="w-4 h-4" /> Nueva ronda
-            </Link>
+      <PageHeader
+        eyebrow={isL1Operator ? "Modo rápido L1" : "Rondas y evidencias"}
+        title="Boleta de ronda"
+        description="Ejecute rondas QR/NFC, capture evidencia verificable y conserve el historial operativo."
+        actions={canManageRoundDefinitions ? (
+          <Button asChild className="h-10 bg-primary px-5 font-black uppercase text-black">
+            <Link href="/rounds/new"><Plus className="size-4" /> Nueva ronda</Link>
           </Button>
-        ) : null}
-      </div>
+        ) : undefined}
+      />
 
-      <Card className="bg-[#0c0c0c] border-white/5">
-        <CardHeader>
+      <Card className="border-white/10 bg-[#0c0c0c] shadow-[0_20px_55px_rgba(0,0,0,0.22)]">
+        <CardHeader className="border-b border-white/5">
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             <div>
               <CardTitle className="text-sm font-black uppercase tracking-wider text-white">Flujo de boleta</CardTitle>
@@ -2328,7 +2321,7 @@ export default function RoundBulletinPage() {
             ) : null}
           </div>
         </CardHeader>
-        <CardContent className="flex flex-col gap-5">
+        <CardContent className="flex flex-col gap-5 pt-5">
           {isL1Operator ? (
             <div className="rounded border border-cyan-400/30 bg-gradient-to-br from-cyan-500/15 via-cyan-400/10 to-transparent p-4 space-y-4">
               <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">

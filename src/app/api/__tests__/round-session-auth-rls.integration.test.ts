@@ -39,7 +39,8 @@ create table public.rounds (
   id uuid primary key default gen_random_uuid(),
   name text,
   post text,
-  status text
+  status text,
+  checkpoints jsonb
 );
 create table public.round_sessions (
   id uuid primary key default gen_random_uuid(),
@@ -606,6 +607,10 @@ integrationDescribe("round sessions with local Supabase Auth and RLS", () => {
       name: "Local test round",
       post: "Local test post",
       status: "active",
+      checkpoints: [{
+        name: "Local checkpoint",
+        qrCodes: ["local-token"],
+      }],
     })
     if (roundError) throw new Error("Could not create the isolated local test round.")
   }, 240_000)
@@ -658,9 +663,10 @@ integrationDescribe("round sessions with local Supabase Auth and RLS", () => {
     const capturedAt = "2026-11-02T18:01:00.000Z"
     const eventBody = {
       roundId,
-      checkpointId: "checkpoint-local",
+      checkpointId: "cp-1",
       checkpointName: "Local checkpoint",
       eventType: "checkpoint_match",
+      token: "local-token",
       capturedAt,
       idempotencyKey: `event-${randomUUID()}`,
     }

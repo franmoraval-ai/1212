@@ -15,6 +15,8 @@ import { splitAssignedScope } from "@/lib/personnel-assignment"
 import { hasPermission } from "@/lib/access-control"
 import { useToast } from "@/hooks/use-toast"
 import { useSharedPoll } from "@/hooks/use-shared-poll"
+import { PageHeader } from "@/components/layout/page-header"
+import { StatCard } from "@/components/layout/stat-card"
 
 type ShiftHistoryEntry = {
   id: string
@@ -509,14 +511,13 @@ export default function ShiftBookPage() {
 
   return (
     <div className="p-4 sm:p-6 md:p-10 max-w-7xl mx-auto space-y-6 animate-in fade-in duration-300">
-      <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-        <div className="space-y-1">
-          <h1 className="text-3xl md:text-4xl font-black tracking-tighter uppercase text-white italic">LIBRO DE TURNO</h1>
-          <p className="text-muted-foreground text-xs md:text-sm font-medium tracking-tight opacity-70">
-            {isL1Operator ? "Historial de entrada y salida por puesto." : "Tablero operativo de puestos, horas laboradas y cobertura activa."}
-          </p>
-        </div>
-        <Button
+      <PageHeader
+        eyebrow="Turnos y asistencia"
+        title="Libro de turno"
+        description={isL1Operator ? "Revise entradas, salidas y notas de relevos en su puesto." : "Monitoree cobertura, horas laboradas y alertas de turnos en tiempo real."}
+        actions={
+          <>
+          <Button
           type="button"
           variant="outline"
           className="border-white/20 text-white hover:bg-white/10 gap-2"
@@ -542,7 +543,9 @@ export default function ShiftBookPage() {
             {screenMode ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />} {screenMode ? "Modo normal" : "Modo pantalla"}
           </Button>
         ) : null}
-      </div>
+          </>
+        }
+      />
 
       {!isL1Operator && canViewAttendanceMetrics && (staleOpenShifts.length > 0 || uncoveredPosts.length > 0 || longClosedShifts.length > 0) ? (
         <Card className="bg-red-500/5 border-red-400/30">
@@ -608,22 +611,10 @@ export default function ShiftBookPage() {
       {!isL1Operator ? (
         <>
           <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
-            <Card className="bg-[#0c0c0c]/70 border-white/5 p-4">
-              <p className={`font-black text-primary uppercase tracking-widest mb-1 ${screenMode ? "text-sm" : "text-[9px]"}`}>PUESTOS ACTIVOS</p>
-              <p className={`font-black text-white tracking-tighter ${screenMode ? "text-5xl" : "text-2xl md:text-3xl"}`}>{summaryCards.activePosts}</p>
-            </Card>
-            <Card className="bg-[#0c0c0c]/70 border-white/5 p-4">
-              <p className={`font-black text-cyan-300 uppercase tracking-widest mb-1 ${screenMode ? "text-sm" : "text-[9px]"}`}>OPERACIONES ACTIVAS</p>
-              <p className={`font-black text-white tracking-tighter ${screenMode ? "text-5xl" : "text-2xl md:text-3xl"}`}>{summaryCards.activeOperations}</p>
-            </Card>
-            <Card className="bg-[#0c0c0c]/70 border-white/5 p-4">
-              <p className={`font-black text-emerald-400 uppercase tracking-widest mb-1 ${screenMode ? "text-sm" : "text-[9px]"}`}>QUIENES ESTAN EN ROL</p>
-              <p className={`font-black text-white tracking-tighter ${screenMode ? "text-5xl" : "text-2xl md:text-3xl"}`}>{summaryCards.openShifts}</p>
-            </Card>
-            <Card className="bg-[#0c0c0c]/70 border-white/5 p-4">
-              <p className={`font-black text-amber-300 uppercase tracking-widest mb-1 ${screenMode ? "text-sm" : "text-[9px]"}`}>HORAS LABORADAS 30D</p>
-              <p className={`font-black text-white tracking-tighter ${screenMode ? "text-5xl" : "text-2xl md:text-3xl"}`}>{formatHoursValue(summaryCards.workedHours)}</p>
-            </Card>
+            <StatCard label="Puestos activos" value={summaryCards.activePosts} description="Ubicaciones habilitadas para operación." icon={Building2} />
+            <StatCard label="Operaciones activas" value={summaryCards.activeOperations} description="Clientes con puestos activos." icon={ShieldCheck} />
+            <StatCard label="Oficiales en rol" value={summaryCards.openShifts} description="Turnos abiertos en este momento." icon={Users} tone={summaryCards.openShifts > 0 ? "success" : "warning"} />
+            <StatCard label="Horas laboradas · 30 días" value={formatHoursValue(summaryCards.workedHours)} description="Carga acumulada de asistencia registrada." icon={Clock3} tone="warning" />
           </div>
 
           {attendanceMessage ? (

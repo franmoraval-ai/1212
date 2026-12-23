@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { 
@@ -11,6 +11,12 @@ import {
   FileSpreadsheet,
   FileDown,
   MessageSquarePlus,
+  Search,
+  X,
+  ChevronLeft,
+  ChevronRight,
+  AlertTriangle,
+  CircleCheck,
 } from "lucide-react"
 import {
   Table,
@@ -39,6 +45,9 @@ import { useSupabase, useUser } from "@/supabase"
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog"
 import { TableSkeleton } from "@/components/ui/table-skeleton"
 import { fetchInternalApi } from "@/lib/internal-api"
+import { PageHeader } from "@/components/layout/page-header"
+import { StatCard } from "@/components/layout/stat-card"
+import { EmptyState } from "@/components/layout/empty-state"
 
 function toDateSafe(value: unknown) {
   if (value && typeof value === "object") {
@@ -85,12 +94,14 @@ export default function IncidentsPage() {
   const [isSavingFollowUp, setIsSavingFollowUp] = useState(false)
   const [filterPriority, setFilterPriority] = useState<string>("TODOS")
   const [filterStatus, setFilterStatus] = useState<string>("TODOS")
+  const [searchTerm, setSearchTerm] = useState("")
+  const [page, setPage] = useState(1)
   const { toast } = useToast()
   const { supabase, user } = useSupabase()
   const { user: appUser, isUserLoading } = useUser()
   const canManageIncidents = Number(appUser?.roleLevel ?? 1) >= 2
   const isL4 = Number(appUser?.roleLevel ?? 1) >= 4
-  const { incidents, assignees, isLoading: loading, reload } = useIncidentsData()
+  const { incidents, assignees, isLoading: loading, error: incidentsError, reload } = useIncidentsData()
 
   const mutateIncident = async (method: "POST" | "PATCH" | "DELETE", body: Record<string, unknown>) => {
     const response = await fetchInternalApi(supabase, "/api/incidents", {
@@ -107,11 +118,37 @@ export default function IncidentsPage() {
     }
   }
 
-  const filteredIncidents = incidents.filter((i) => {
-        const matchPriority = filterPriority === "TODOS" || i.priorityLevel === filterPriority
-        const matchStatus = filterStatus === "TODOS" || (i.status ?? "Abierto") === filterStatus
-        return matchPriority && matchStatus
-      })
+  const filteredIncidents = useMemo(() => {
+    const query = searchTerm.trim().toLocaleLowerCase()
+    return incidents.filter((incident) => {
+      const matchPriority = filterPriority === "TODOS" || incident.priorityLevel === filterPriority
+      const matchStatus = filterStatus === "TODOS" || (incident.status ?? "Abierto") === filterStatus
+      const searchable = [
+        incident.incidentType,
+        incident.location,
+        incident.description,
+        incident.assignedToName,
+        incident.assignedToEmail,
+      ].map((value) => String(value ?? "").toLocaleLowerCase()).join(" ")
+      return matchPriority && matchStatus && (!query || searchable.includes(query))
+    })
+  }, [filterPriority, filterStatus, incidents, searchTerm])
+  const pageSize = 10
+  const totalPages = Math.max(1, Math.ceil(filteredIncidents.length / pageSize))
+  const visibleIncidents = filteredIncidents.slice((page - 1) * pageSize, page * pageSize)
+  const criticalOpenCount = incidents.filter((incident) =>
+    incident.priorityLevel === "Critical" && incident.status !== "Cerrado"
+  ).length
+  const openCount = incidents.filter((incident) => incident.status !== "Cerrado").length
+  const closedCount = incidents.length - openCount
+
+  useEffect(() => {
+    setPage(1)
+  }, [filterPriority, filterStatus, searchTerm])
+
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages)
+  }, [page, totalPages])
 
   const handleAnalyzeAndSave = async () => {
     if (!description || !type || !location) {
@@ -355,22 +392,88 @@ export default function IncidentsPage() {
   if (isUserLoading) return null
 
   return (
-    <div className="p-4 sm:p-6 md:p-10 space-y-6 md:space-y-10 animate-in fade-in duration-500 relative min-h-screen max-w-7xl mx-auto">
+    <div className="relative mx-auto min-h-screen max-w-7xl animate-in space-y-6 p-4 fade-in duration-500 sm:p-6 md:p-10">
       <div className="scanline" />
       
-      <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
-        <div className="space-y-1">
-          <h1 className="text-3xl md:text-4xl font-black tracking-tighter uppercase text-white italic">
-            AUDITORÍA DE INCIDENTES
-          </h1>
-          <p className="text-muted-foreground text-xs md:text-sm font-medium tracking-tight opacity-70">
-            Historial de novedades con análisis IA.
-          </p>
+      <PageHeader
+        eyebrow="Seguridad operativa"
+        title="Auditoría de incidentes"
+        description="Priorice, asigne y documente la resolución de novedades sin perder el historial."
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={handleExportExcel} className="h-10 border-white/15 bg-white/[0.03] text-white hover:bg-white/10">
+              <FileSpreadsheet /> Excel
+            </Button>
+            <Button variant="outline" size="sm" onClick={handleExportPdf} className="h-10 border-white/15 bg-white/[0.03] text-white hover:bg-white/10">
+              <FileDown /> PDF
+            </Button>
+            <Dialog open={isOpen} onOpenChange={setIsOpen}>
+              <DialogTrigger asChild>
+                <Button className="h-10 bg-primary px-5 text-xs font-black uppercase text-black hover:bg-primary/90">
+                  <CirclePlus className="stroke-[3px]" />
+                  Nuevo reporte
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="w-[95vw] border-white/10 bg-[#0c0c0c] text-white md:max-w-md">
+                <DialogHeader>
+                  <DialogTitle className="text-xl font-black uppercase tracking-tight">Reporte táctico</DialogTitle>
+                  <DialogDescription className="text-xs text-white/50">
+                    Registre la novedad para su evaluación y seguimiento.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="grid gap-4 py-4 md:gap-5">
+                  <div className="grid gap-2">
+                    <Label htmlFor="type" className="text-[10px] font-black uppercase tracking-widest text-primary">Tipo de incidente</Label>
+                    <Input id="type" placeholder="Ej: Acceso no autorizado" className="h-11 border-white/10 bg-black/35" value={type} onChange={(e) => setType(e.target.value)} />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="location" className="text-[10px] font-black uppercase tracking-widest text-primary">Ubicación</Label>
+                    <Input id="location" placeholder="Ej: Sector 4" className="h-11 border-white/10 bg-black/35" value={location} onChange={(e) => setLocation(e.target.value)} />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="desc" className="text-[10px] font-black uppercase tracking-widest text-primary">Descripción</Label>
+                    <Textarea id="desc" placeholder="Detalle los hechos..." className="min-h-[110px] border-white/10 bg-black/35" value={description} onChange={(e) => setDescription(e.target.value)} />
+                  </div>
+                </div>
+                <DialogFooter>
+                  <Button onClick={handleAnalyzeAndSave} className="h-11 w-full bg-primary font-black uppercase text-black">
+                    <ShieldAlert /> Guardar incidente
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </>
+        }
+      />
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatCard label="Abiertos" value={openCount} description="Incidentes que requieren atención o seguimiento." icon={AlertTriangle} tone={criticalOpenCount > 0 ? "danger" : "warning"} />
+        <StatCard label="Críticos activos" value={criticalOpenCount} description="Casos de prioridad crítica aún no cerrados." icon={ShieldAlert} tone="danger" />
+        <StatCard label="Cerrados" value={closedCount} description="Casos con resolución registrada." icon={CircleCheck} tone="success" />
+      </div>
+
+      {incidentsError ? (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-300/20 bg-amber-300/[0.07] px-4 py-3">
+          <p className="text-sm text-amber-100">No se pudieron actualizar los incidentes. Se conserva la última información disponible.</p>
+          <Button variant="outline" size="sm" onClick={() => void reload(true)} className="border-amber-200/20 text-amber-100 hover:bg-amber-200/10">Reintentar</Button>
         </div>
-        
-        <div className="flex flex-wrap items-center gap-2">
+      ) : null}
+
+      <Card className="border-white/10 bg-[#0c0c0c] shadow-[0_20px_60px_rgba(0,0,0,0.25)]">
+        <CardContent className="p-4">
+          <div className="grid gap-3 md:grid-cols-[minmax(240px,1fr)_150px_150px_auto] md:items-center">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-white/35" />
+              <Input
+                value={searchTerm}
+                onChange={(event) => setSearchTerm(event.target.value)}
+                placeholder="Buscar tipo, ubicación, descripción o responsable"
+                className="h-10 border-white/10 bg-white/[0.035] pl-9"
+              />
+              {searchTerm ? <button type="button" onClick={() => setSearchTerm("")} aria-label="Limpiar búsqueda" className="absolute right-3 top-1/2 -translate-y-1/2 text-white/40 hover:text-white"><X className="size-4" /></button> : null}
+            </div>
           <Select value={filterPriority} onValueChange={setFilterPriority}>
-            <SelectTrigger className="w-[140px] h-10 border-white/20 text-white bg-white/5">
+            <SelectTrigger className="h-10 w-full border-white/10 bg-white/[0.035] text-white">
               <SelectValue placeholder="Prioridad" />
             </SelectTrigger>
             <SelectContent>
@@ -382,7 +485,7 @@ export default function IncidentsPage() {
             </SelectContent>
           </Select>
           <Select value={filterStatus} onValueChange={setFilterStatus}>
-            <SelectTrigger className="w-[130px] h-10 border-white/20 text-white bg-white/5">
+            <SelectTrigger className="h-10 w-full border-white/10 bg-white/[0.035] text-white">
               <SelectValue placeholder="Estado" />
             </SelectTrigger>
             <SelectContent>
@@ -392,71 +495,12 @@ export default function IncidentsPage() {
               <SelectItem value="Cerrado">Cerrado</SelectItem>
             </SelectContent>
           </Select>
-          <Button variant="outline" size="sm" onClick={handleExportExcel} className="border-white/20 text-white hover:bg-white/10 h-10 gap-2">
-            <FileSpreadsheet className="w-4 h-4" /> EXCEL
-          </Button>
-          <Button variant="outline" size="sm" onClick={handleExportPdf} className="border-white/20 text-white hover:bg-white/10 h-10 gap-2">
-            <FileDown className="w-4 h-4" /> PDF
-          </Button>
-          <Dialog open={isOpen} onOpenChange={setIsOpen}>
-            <DialogTrigger asChild>
-              <Button className="bg-primary hover:bg-primary/90 text-black font-black uppercase text-xs h-10 px-6 gap-2 rounded-md">
-                <CirclePlus className="w-5 h-5 stroke-[3px]" />
-                NUEVO REPORTE
-              </Button>
-            </DialogTrigger>
-          <DialogContent className="bg-[#0c0c0c] border-white/10 text-white w-[95vw] md:max-w-md">
-            <DialogHeader>
-              <DialogTitle className="text-xl font-black uppercase italic tracking-tighter">Reporte Táctico</DialogTitle>
-              <DialogDescription className="text-muted-foreground text-xs uppercase font-bold">
-                Análisis inmediato de seguridad.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="grid gap-4 md:gap-6 py-4">
-              <div className="grid gap-2">
-                <Label htmlFor="type" className="text-[10px] font-black uppercase tracking-widest text-primary">Tipo de Incidente</Label>
-                <Input 
-                  id="type" 
-                  placeholder="Ej: Acceso no autorizado" 
-                  className="bg-black/50 border-white/10 h-11" 
-                  value={type}
-                  onChange={(e) => setType(e.target.value)}
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="location" className="text-[10px] font-black uppercase tracking-widest text-primary">Ubicación</Label>
-                <Input 
-                  id="location" 
-                  placeholder="Ej: Sector 4" 
-                  className="bg-black/50 border-white/10 h-11"
-                  value={location}
-                  onChange={(e) => setLocation(e.target.value)}
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="desc" className="text-[10px] font-black uppercase tracking-widest text-primary">Descripción</Label>
-                <Textarea 
-                  id="desc" 
-                  placeholder="Detalle los hechos..." 
-                  className="bg-black/50 border-white/10 min-h-[100px]"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                />
-              </div>
-            </div>
-            <DialogFooter className="mt-2">
-              <Button 
-                onClick={handleAnalyzeAndSave} 
-                className="w-full bg-primary text-black font-black uppercase text-xs h-12"
-              >
-                <ShieldAlert className="w-4 h-4 mr-2" />
-                GUARDAR INCIDENTE
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-        </div>
-      </div>
+            <p className="text-right text-[10px] font-bold uppercase tracking-wider text-white/35">
+              {filteredIncidents.length} resultados
+            </p>
+          </div>
+        </CardContent>
+      </Card>
 
       <ConfirmDeleteDialog
         open={deleteId !== null}
@@ -547,17 +591,17 @@ export default function IncidentsPage() {
         </DialogContent>
       </Dialog>
 
-      <Card className="bg-[#0c0c0c]/60 border-white/5 shadow-2xl overflow-hidden backdrop-blur-sm">
-        <CardHeader className="pb-4 md:pb-6 pt-6 md:pt-10 px-6 md:px-10">
-          <CardTitle className="text-xl md:text-2xl font-black text-white uppercase tracking-tight">
-            INCIDENTES
+      <Card className="overflow-hidden border-white/10 bg-[#0c0c0c] shadow-[0_20px_60px_rgba(0,0,0,0.25)]">
+        <CardHeader className="border-b border-white/5 px-5 py-5">
+          <CardTitle className="text-sm font-black uppercase tracking-wider text-white">
+            Registro de incidentes
           </CardTitle>
-          <CardDescription className="text-muted-foreground text-[10px] font-bold opacity-60 tracking-tight uppercase">
-            Registro de fuerza operativa.
+          <CardDescription className="text-xs text-white/40">
+            Seguimiento operativo, responsable, cierre y bitácora.
           </CardDescription>
         </CardHeader>
-        <CardContent className="px-0 md:px-10 pb-8 md:pb-16">
-          <div className="overflow-x-auto">
+        <CardContent className="p-0">
+          <div className="hidden overflow-x-auto md:block">
             <Table>
               <TableHeader className="border-none">
                 <TableRow className="hover:bg-transparent border-none">
@@ -573,8 +617,8 @@ export default function IncidentsPage() {
               <TableBody>
                 {loading ? (
                   <TableSkeleton rows={6} cols={7} />
-                ) : filteredIncidents.length > 0 ? (
-                  filteredIncidents.map((incident) => (
+                ) : visibleIncidents.length > 0 ? (
+                  visibleIncidents.map((incident) => (
                     <TableRow key={incident.id} className="border-white/5 hover:bg-white/[0.02] h-20">
                       <TableCell className="text-[10px] font-mono text-white/70 px-4">
                         {formatIncidentDate(incident.time ?? incident.createdAt)}
@@ -664,18 +708,53 @@ export default function IncidentsPage() {
                   ))
                 ) : (
                   <TableRow className="border-none hover:bg-transparent">
-                    <TableCell colSpan={7} className="h-64 text-center">
-                      <div className="flex flex-col items-center justify-center space-y-4">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/40 italic">
-                          No hay incidentes.
-                        </span>
-                      </div>
-                    </TableCell>
+                    <TableCell colSpan={7}><EmptyState icon={ShieldAlert} title="No hay incidentes que coincidan" description="Pruebe otra búsqueda o ajuste los filtros de prioridad y estado." /></TableCell>
                   </TableRow>
                 )}
               </TableBody>
             </Table>
           </div>
+          <div className="divide-y divide-white/5 md:hidden">
+            {loading ? <div className="p-5"><TableSkeleton rows={3} cols={1} /></div> : visibleIncidents.length > 0 ? visibleIncidents.map((incident) => (
+              <article key={incident.id} className="space-y-4 p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-black uppercase text-white">{incident.incidentType || "Incidente"}</p>
+                    <p className="mt-1 text-[10px] text-white/40">{formatIncidentDate(incident.time ?? incident.createdAt)} · {incident.location || "Sin ubicación"}</p>
+                  </div>
+                  <span className={`rounded-full px-2 py-1 text-[9px] font-black uppercase ${
+                    incident.priorityLevel === "Critical" ? "bg-red-500/15 text-red-300" :
+                    incident.priorityLevel === "High" ? "bg-orange-500/15 text-orange-300" :
+                    incident.priorityLevel === "Medium" ? "bg-amber-500/15 text-amber-200" :
+                    "bg-blue-500/15 text-blue-300"
+                  }`}>{incident.priorityLevel || "Low"}</span>
+                </div>
+                <p className="line-clamp-3 text-xs leading-5 text-white/65">{incident.description || "Sin descripción."}</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <Select value={String(incident.status ?? "Abierto")} onValueChange={(v) => handleStatusChange(incident.id, v)} disabled={!canManageIncidents || incident.status === "Cerrado"}>
+                    <SelectTrigger className="h-9 border-white/10 bg-white/5 text-[10px]"><SelectValue /></SelectTrigger>
+                    <SelectContent><SelectItem value="Abierto">Abierto</SelectItem><SelectItem value="En curso">En curso</SelectItem><SelectItem value="Cerrado">Cerrado</SelectItem></SelectContent>
+                  </Select>
+                  <Button variant="outline" className="h-9 border-white/10 bg-white/5 text-[10px]" onClick={() => void openFollowUps(incident.id)}>
+                    <MessageSquarePlus /> Seguimiento
+                  </Button>
+                </div>
+                <div className="flex items-center justify-between text-[10px] text-white/40">
+                  <span className="truncate">{incident.assignedToName || incident.assignedToEmail || "Sin responsable"}</span>
+                  <Button variant="ghost" size="icon" className="size-8 text-red-300/60 hover:text-red-300" disabled={!canManageIncidents || (!isL4 && incident.status === "Cerrado")} onClick={() => setDeleteId(incident.id)} aria-label="Eliminar incidente"><Trash2 /></Button>
+                </div>
+              </article>
+            )) : <EmptyState icon={ShieldAlert} title="No hay incidentes que coincidan" description="Pruebe otra búsqueda o ajuste los filtros de prioridad y estado." />}
+          </div>
+          {filteredIncidents.length > pageSize ? (
+            <div className="flex items-center justify-between border-t border-white/5 px-5 py-4">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-white/35">Página {page} de {totalPages}</p>
+              <div className="flex gap-2">
+                <Button variant="outline" size="icon" className="size-9 border-white/10 bg-white/[0.03]" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page === 1} aria-label="Página anterior"><ChevronLeft /></Button>
+                <Button variant="outline" size="icon" className="size-9 border-white/10 bg-white/[0.03]" onClick={() => setPage((current) => Math.min(totalPages, current + 1))} disabled={page === totalPages} aria-label="Página siguiente"><ChevronRight /></Button>
+              </div>
+            </div>
+          ) : null}
         </CardContent>
       </Card>
     </div>

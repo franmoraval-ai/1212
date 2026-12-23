@@ -17,6 +17,7 @@ import { extractNfcToken, readNfcSnapshot, type NfcTagSnapshot } from "@/lib/nfc
 import { toSnakeCaseKeys, nowIso } from "@/lib/supabase-db"
 import { fetchInternalApi } from "@/lib/internal-api"
 import { useToast } from "@/hooks/use-toast"
+import { PageHeader } from "@/components/layout/page-header"
 
 type CheckpointDraft = {
   name: string
@@ -489,9 +490,14 @@ export default function NewRoundPage() {
 
   return (
     <div className="p-4 sm:p-6 md:p-10 max-w-5xl mx-auto space-y-6 animate-in fade-in duration-300">
+      <PageHeader
+        eyebrow="Catálogo de rondas"
+        title="Nueva ronda"
+        description="Defina el puesto, frecuencia y checkpoints QR/NFC antes de habilitar la ronda."
+      />
       <Card className="bg-[#0c0c0c] border-white/5">
         <CardHeader>
-          <CardTitle className="text-sm md:text-base font-black uppercase tracking-wider text-white">Nueva ronda</CardTitle>
+          <CardTitle className="text-sm font-black uppercase tracking-wider text-white">Configuración operativa</CardTitle>
         </CardHeader>
         <CardContent className="space-y-5">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -15,9 +15,12 @@ import { useSupabase, useUser } from "@/supabase"
 import { toSnakeCaseKeys, nowIso } from "@/lib/supabase-db"
 import { useToast } from "@/hooks/use-toast"
 import { fetchInternalApi } from "@/lib/internal-api"
-import { Building2, Cpu, Loader2, Pencil, Plus, RadioTower, ShieldCheck, Smartphone, Trash2, UserRound, Users, X } from "lucide-react"
+import { Building2, Cpu, Loader2, Pencil, Plus, RadioTower, Search, ShieldCheck, Smartphone, Trash2, UserRound, Users, X } from "lucide-react"
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog"
 import { QRCodeSVG } from "qrcode.react"
+import { PageHeader } from "@/components/layout/page-header"
+import { StatCard } from "@/components/layout/stat-card"
+import { EmptyState } from "@/components/layout/empty-state"
 
 type OperationCatalogRow = {
   id: string
@@ -692,34 +695,24 @@ export default function OperationsPage() {
         isLoading={isDeleting}
       />
 
-      <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
-        <div className="space-y-1">
-          <h1 className="text-3xl md:text-4xl font-black tracking-tighter uppercase text-white italic">PUESTOS OPERATIVOS</h1>
-          <p className="text-muted-foreground text-[10px] font-bold uppercase tracking-[0.2em] opacity-60">
-            Aquí se crean los puestos fijos y se autoriza qué oficiales pueden laborar en cada uno.
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Administración operativa"
+        title="Puestos operativos"
+        description="Cree puestos, autorice oficiales y vincule celulares L1 manteniendo una sola ficha operativa por ubicación."
+      />
 
       <div className={`grid grid-cols-2 ${isDirectorUser ? "xl:grid-cols-4" : "xl:grid-cols-3"} gap-4`}>
-        <Card className="bg-[#0c0c0c]/70 border-white/5 p-4">
-          <p className="text-[9px] font-black text-primary uppercase tracking-widest mb-1">PUESTOS TOTALES</p>
-          <p className="text-2xl md:text-3xl font-black text-white tracking-tighter">{totalPosts}</p>
-        </Card>
-        <Card className="bg-[#0c0c0c]/70 border-white/5 p-4">
-          <p className="text-[9px] font-black text-emerald-400 uppercase tracking-widest mb-1">PUESTOS ACTIVOS</p>
-          <p className="text-2xl md:text-3xl font-black text-white tracking-tighter">{activeCount}</p>
-        </Card>
-        <Card className="bg-[#0c0c0c]/70 border-white/5 p-4">
-          <p className="text-[9px] font-black text-cyan-300 uppercase tracking-widest mb-1">OPERACIONES</p>
-          <p className="text-2xl md:text-3xl font-black text-white tracking-tighter">{operationCount}</p>
-        </Card>
+        <StatCard label="Puestos totales" value={totalPosts} description="Ubicaciones registradas en el catálogo." icon={Building2} />
+        <StatCard label="Puestos activos" value={activeCount} description="Puestos disponibles para operación." icon={ShieldCheck} tone="success" />
+        <StatCard label="Operaciones" value={operationCount} description="Clientes u operaciones con puestos agrupados." icon={RadioTower} tone="neutral" />
         {isDirectorUser ? (
-          <Card className="bg-[#0c0c0c]/70 border-white/5 p-4">
-            <p className="text-[9px] font-black text-amber-300 uppercase tracking-widest mb-1">L1 OPERATIVO</p>
-            <p className="text-2xl md:text-3xl font-black text-white tracking-tighter">{stationProfilesLoading ? "..." : enabledProfilesCount}</p>
-            <p className="text-xs text-white/65 leading-5 mt-2">Registrados: {stationProfiles.length}. Active o pause el puesto desde su ficha L1.</p>
-          </Card>
+          <StatCard
+            label="L1 operativo"
+            value={stationProfilesLoading ? "..." : enabledProfilesCount}
+            description={<>{stationProfiles.length} fichas configuradas. Active o pause cada puesto desde L1.</>}
+            icon={Smartphone}
+            tone="warning"
+          />
         ) : null}
       </div>
 
@@ -806,7 +799,7 @@ export default function OperationsPage() {
           </CardContent>
         </Card>
 
-        <Card className="bg-[#0c0c0c] border-white/5 lg:col-span-2 overflow-hidden">
+        <Card className="overflow-hidden border-white/10 bg-[#0c0c0c] lg:col-span-2">
           <CardHeader className="border-b border-white/5">
             <CardTitle className="text-sm font-black uppercase tracking-wider text-white flex items-center justify-between">
               <span className="flex items-center gap-2"><Building2 className="w-4 h-4 text-primary" /> Mapa de puestos</span>
@@ -815,26 +808,26 @@ export default function OperationsPage() {
           </CardHeader>
           <CardContent className="p-0">
             {error ? (
-              <div className="p-6 text-sm text-red-400">
-                No se pudieron cargar los puestos. Verifique `operation_catalog` en Supabase.
-              </div>
+              <EmptyState icon={Building2} title="No se pudieron cargar los puestos" description="Verifique la conexión y el catálogo operativo antes de reintentar." />
             ) : isLoading ? (
               <div className="h-40 flex items-center justify-center"><Loader2 className="w-6 h-6 animate-spin text-primary" /></div>
             ) : !(operations ?? []).length ? (
-              <div className="p-6 text-[10px] uppercase tracking-wider text-white/50">No hay puestos registrados todavía.</div>
+              <EmptyState icon={Building2} title="Sin puestos registrados" description="Cree el primer puesto desde el formulario operativo." />
             ) : (
-              <div className="p-4 space-y-3">
-                <Input
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Buscar por operación o puesto..."
-                  className="bg-black/30 border-white/10"
-                />
+              <div className="space-y-3 p-4">
+                <div className="relative">
+                  <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-white/35" />
+                  <Input
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="Buscar por operación o puesto..."
+                    className="h-10 border-white/10 bg-white/[0.035] pl-9"
+                  />
+                  {searchTerm ? <button type="button" onClick={() => setSearchTerm("")} className="absolute right-3 top-1/2 -translate-y-1/2 text-white/40 hover:text-white" aria-label="Limpiar búsqueda"><X className="size-4" /></button> : null}
+                </div>
 
                 {!filteredGroups.length ? (
-                  <div className="p-4 text-[10px] uppercase tracking-wider text-white/50 border border-white/10 rounded-md">
-                    No hay coincidencias con la busqueda.
-                  </div>
+                  <EmptyState icon={Search} title="Sin coincidencias" description="Pruebe con otro nombre de operación o puesto." />
                 ) : (
                   <Accordion type="multiple" className="w-full">
                     {filteredGroups.map((group) => {

@@ -7,6 +7,7 @@ import { useSupabase, useUser } from "@/supabase"
 import { isClientPortalMode } from "@/lib/access-control"
 
 export type ClientPortalContext = {
+  warnings?: string[]
   generatedAt: string
   windowDays: number
   dateRange: { from: string; to: string }

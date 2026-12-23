@@ -15,6 +15,8 @@ import { fetchInternalApi } from "@/lib/internal-api"
 import { hasPermission } from "@/lib/access-control"
 import { useSupabase, useUser } from "@/supabase"
 import { Archive, DatabaseZap, Download, FileDown, FileUp, Loader2, RotateCcw, Search } from "lucide-react"
+import { PageHeader } from "@/components/layout/page-header"
+import { StatCard } from "@/components/layout/stat-card"
 
 type ExportJobRow = {
   id: string
@@ -429,42 +431,17 @@ export default function DataCenterPage() {
 
   return (
     <div className="p-4 md:p-10 space-y-8 max-w-7xl mx-auto animate-in fade-in duration-500">
-      <div className="space-y-2">
-        <h1 className="text-3xl md:text-4xl font-black tracking-tighter uppercase text-white italic">CENTRO DE DATOS</h1>
-        <p className="text-muted-foreground text-[11px] uppercase tracking-[0.2em] font-bold">
-          Descargas centralizadas, control de históricos y archivo por lote.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="Operación de datos"
+        title="Centro de datos"
+        description="Descargas centralizadas, control de históricos, archivo y restauración por lote."
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <Card className="bg-[#0c0c0c] border-white/5">
-          <CardContent className="p-5 space-y-2">
-            <div className="text-[10px] uppercase font-black tracking-widest text-cyan-300">Exportaciones completadas</div>
-            <div className="text-3xl font-black text-white">{completedExports}</div>
-            <div className="text-xs text-white/50">Informes listos para descarga desde servidor.</div>
-          </CardContent>
-        </Card>
-        <Card className="bg-[#0c0c0c] border-white/5">
-          <CardContent className="p-5 space-y-2">
-            <div className="text-[10px] uppercase font-black tracking-widest text-amber-300">Corridas de archivo</div>
-            <div className="text-3xl font-black text-white">{archiveRuns.length}</div>
-            <div className="text-xs text-white/50">Simulaciones y ejecuciones registradas.</div>
-          </CardContent>
-        </Card>
-        <Card className="bg-[#0c0c0c] border-white/5">
-          <CardContent className="p-5 space-y-2">
-            <div className="text-[10px] uppercase font-black tracking-widest text-emerald-300">Filas retiradas</div>
-            <div className="text-3xl font-black text-white">{archiveDeletes}</div>
-            <div className="text-xs text-white/50">Datos antiguos removidos del flujo operativo.</div>
-          </CardContent>
-        </Card>
-        <Card className="bg-[#0c0c0c] border-white/5">
-          <CardContent className="p-5 space-y-2">
-            <div className="text-[10px] uppercase font-black tracking-widest text-fuchsia-300">Filas restauradas</div>
-            <div className="text-3xl font-black text-white">{restoredRows}</div>
-            <div className="text-xs text-white/50">Lotes devueltos desde archivo a producción.</div>
-          </CardContent>
-        </Card>
+        <StatCard label="Exportaciones completas" value={completedExports} description="Informes disponibles en servidor." icon={Download} />
+        <StatCard label="Corridas de archivo" value={archiveRuns.length} description="Simulaciones y ejecuciones registradas." icon={Archive} tone="warning" />
+        <StatCard label="Filas retiradas" value={archiveDeletes} description="Históricos removidos del flujo operativo." icon={FileUp} tone="success" />
+        <StatCard label="Filas restauradas" value={restoredRows} description="Lotes devueltos desde el archivo." icon={RotateCcw} />
       </div>
 
       <Tabs defaultValue="exports" className="space-y-6">

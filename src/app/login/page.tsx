@@ -202,33 +202,69 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0A0A0A] flex flex-col items-center justify-center p-4 relative overflow-hidden">
-      <div className="absolute top-0 left-0 w-full h-full bg-[radial-gradient(circle_at_50%_40%,rgba(245,158,11,0.05)_0%,transparent_70%)]" />
-      
-      <div className="w-full max-w-md z-10 space-y-12">
-        <div className="flex flex-col items-center space-y-6">
-          <Image
-            src="/brand-logo.png"
-            alt="Los Halcones del Oriente"
-            width={176}
-            height={176}
-            priority
-            className="size-36 sm:size-44 rounded border border-amber-300/50 object-cover shadow-[0_0_44px_rgba(245,158,11,0.22)]"
-          />
-          <div className="text-center space-y-1">
-            <h1 className="text-3xl sm:text-4xl font-black text-white italic uppercase">
-              LOS HALCONES DEL ORIENTE
-            </h1>
-            <div className="flex items-center justify-center gap-2">
-              <span className="badge-nivel-4">NIVEL 4</span>
-              <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-[0.2em]">HO SEGURIDAD · MANDO CENTRAL</span>
+    <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#080808] p-4 sm:p-8">
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(245,158,11,0.10),transparent_35%),radial-gradient(circle_at_85%_80%,rgba(30,58,138,0.14),transparent_36%)]" />
+      <div className="relative z-10 grid w-full max-w-5xl overflow-hidden rounded-2xl border border-white/10 bg-[#0d0d0d]/90 shadow-[0_35px_100px_rgba(0,0,0,0.65)] backdrop-blur-xl lg:grid-cols-[1.05fr_0.95fr]">
+        <section className="hidden min-h-[650px] flex-col justify-between border-r border-white/10 bg-black/25 p-12 lg:flex">
+          <div className="flex items-center gap-4">
+            <Image
+              src="/brand-logo.png"
+              alt="Los Halcones del Oriente"
+              width={64}
+              height={64}
+              priority
+              className="size-16 rounded-xl border border-amber-300/40 object-cover shadow-[0_0_32px_rgba(245,158,11,0.18)]"
+            />
+            <div>
+              <p className="text-sm font-black uppercase tracking-[0.15em] text-white">Los Halcones</p>
+              <p className="mt-1 text-[10px] font-bold uppercase tracking-[0.2em] text-primary/75">Mando y control operativo</p>
             </div>
           </div>
-        </div>
+          <div className="max-w-md space-y-5">
+            <p className="text-[10px] font-black uppercase tracking-[0.24em] text-primary">HO Seguridad</p>
+            <h1 className="text-4xl font-black leading-tight tracking-tight text-white">
+              Operación segura.<br />Decisiones a tiempo.
+            </h1>
+            <p className="text-sm leading-7 text-white/50">
+              Acceso protegido a rondas, supervisión, personal y control operativo desde un solo lugar.
+            </p>
+          </div>
+          <div className="flex items-center gap-3 text-white/35">
+            <Shield className="size-4 text-primary/60" />
+            <span className="text-[9px] font-bold uppercase tracking-[0.2em]">Sesión cifrada y permisos por nivel</span>
+          </div>
+        </section>
 
-        <form onSubmit={isRecoveryMode ? handleRecoveryUpdate : handleLogin} className="space-y-6 bg-[#111111]/80 backdrop-blur-xl p-10 rounded border border-white/5 shadow-2xl">
+        <section className="flex flex-col justify-center p-6 sm:p-10 lg:p-12">
+          <div className="mb-8 flex items-center gap-3 lg:hidden">
+            <Image
+              src="/brand-logo.png"
+              alt="Los Halcones del Oriente"
+              width={52}
+              height={52}
+              priority
+              className="size-12 rounded-lg border border-amber-300/40 object-cover"
+            />
+            <div>
+              <p className="text-sm font-black uppercase text-white">Los Halcones</p>
+              <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-primary/70">Mando y control</p>
+            </div>
+          </div>
+          <div className="mb-7 space-y-2">
+            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-primary">Acceso seguro</p>
+            <h2 className="text-2xl font-black tracking-tight text-white">
+              {isRecoveryMode ? "Actualice su clave" : "Ingrese a su operación"}
+            </h2>
+            <p className="text-sm leading-6 text-white/45">
+              {isRecoveryMode
+                ? "Defina una clave nueva para continuar."
+                : "Use las credenciales asignadas por su administrador."}
+            </p>
+          </div>
+
+          <form onSubmit={isRecoveryMode ? handleRecoveryUpdate : handleLogin} className="space-y-5">
           {isRecoveryMode && (
-            <div className="rounded border border-primary/30 bg-primary/10 p-3 text-center">
+            <div className="rounded-lg border border-primary/25 bg-primary/10 p-3 text-center">
               <span className="text-[10px] font-black uppercase tracking-wider text-primary">Modo recuperación de clave</span>
             </div>
           )}
@@ -241,7 +277,7 @@ export default function LoginPage() {
               type="email" 
               placeholder="CORREO ASOCIADO A SU CUENTA"
               required
-              className="bg-black/50 border-white/10 h-14 text-white font-bold uppercase focus:border-[#F59E0B] transition-colors"
+              className="h-12 border-white/10 bg-black/35 text-white focus:border-primary/60"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
@@ -257,7 +293,7 @@ export default function LoginPage() {
                 autoComplete={isRecoveryMode ? "new-password" : "current-password"}
                 placeholder={isRecoveryMode ? "Minimo 8 caracteres" : "••••••••"}
                 required
-                className="bg-black/50 border-white/10 h-14 pr-12 text-white font-bold focus:border-[#F59E0B] transition-colors"
+                className="h-12 border-white/10 bg-black/35 pr-12 text-white focus:border-primary/60"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
@@ -283,7 +319,7 @@ export default function LoginPage() {
                   autoComplete="new-password"
                   placeholder="Repita la nueva clave"
                   required
-                  className="bg-black/50 border-white/10 h-14 pr-12 text-white font-bold focus:border-[#F59E0B] transition-colors"
+                  className="h-12 border-white/10 bg-black/35 pr-12 text-white focus:border-primary/60"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                 />
@@ -303,13 +339,13 @@ export default function LoginPage() {
           <Button 
             type="submit" 
             disabled={loading}
-            className="w-full h-14 bg-[#F59E0B] hover:bg-[#D97706] text-black font-black uppercase tracking-[0.2em] italic shadow-[0_0_30px_rgba(245,158,11,0.2)]"
+            className="h-12 w-full bg-primary font-black uppercase tracking-[0.14em] text-black hover:bg-primary/90"
           >
             {loading ? "PROCESANDO..." : isRecoveryMode ? "ACTUALIZAR CLAVE" : "INGRESAR AL SISTEMA"}
           </Button>
 
           {!isRecoveryMode && (
-          <div className="flex flex-col gap-3 pt-4 text-center">
+          <div className="flex flex-col gap-3 pt-1 text-center">
             <button
               type="button"
               onClick={handleForgotPassword}
@@ -320,14 +356,9 @@ export default function LoginPage() {
             </button>
           </div>
           )}
-        </form>
-
-        <div className="flex items-center justify-center gap-6 opacity-30">
-          <Shield className="w-5 h-5 text-white" />
-          <div className="w-px h-4 bg-white/20" />
-          <span className="text-[8px] font-black text-white uppercase tracking-[0.4em]">PROTOCOLO DE SEGURIDAD ACTIVO</span>
-        </div>
+          </form>
+        </section>
       </div>
-    </div>
+    </main>
   )
 }

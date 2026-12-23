@@ -13,6 +13,7 @@ const TacticalMap = dynamic(
 )
 import { useUser } from "@/supabase"
 import { useStationShift } from "@/components/layout/station-shift-provider"
+import { PageHeader } from "@/components/layout/page-header"
 import { resolveStationReference } from "@/lib/stations"
 import { Crosshair, Route, ShieldAlert } from "lucide-react"
 
@@ -169,22 +170,19 @@ export default function ReactionPointsPage() {
 
   return (
     <div className="p-4 sm:p-6 md:p-10 space-y-6 max-w-6xl mx-auto animate-in fade-in duration-300">
-      <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="text-3xl md:text-4xl font-black tracking-tighter uppercase text-white italic">Puntos de Reaccion</h1>
-          <p className="text-white/60 text-xs md:text-sm uppercase tracking-wide">
-            {roleLevel <= 1 ? `${stationPostName || stationLabel || "Puesto operativo sin contexto"} · Referencia visual de checkpoints y puntos operativos.` : "Vista rapida de checkpoints con coordenadas configuradas."}
-          </p>
-        </div>
-        <div className="flex gap-2">
+      <PageHeader
+        eyebrow="Referencia geográfica"
+        title="Puntos de reacción"
+        description={roleLevel <= 1 ? `${stationPostName || stationLabel || "Puesto operativo sin contexto"} · Checkpoints y puntos operativos del dispositivo.` : "Vista rápida de checkpoints con coordenadas configuradas."}
+        actions={<>
           <Button asChild variant="outline" className="border-white/15 text-white hover:bg-white/10">
             <Link href="/rounds">Abrir rondas</Link>
           </Button>
           <Button asChild className="bg-primary text-black font-black">
             <Link href="/incidents/report">Reportar novedad</Link>
           </Button>
-        </div>
-      </div>
+        </>}
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
         <Card className="bg-[#0c0c0c] border-white/5">

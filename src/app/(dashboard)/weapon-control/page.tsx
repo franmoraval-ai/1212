@@ -9,6 +9,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useWeaponControlContext } from "@/hooks/use-weapon-control-context"
 import { useUser } from "@/supabase"
 import { useToast } from "@/hooks/use-toast"
+import { PageHeader } from "@/components/layout/page-header"
+import { ShieldAlert, Zap } from "lucide-react"
 
 export default function WeaponControlPage() {
   const { user } = useUser()
@@ -123,12 +125,17 @@ export default function WeaponControlPage() {
   }
 
   return (
-    <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6">
+    <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-8">
+      <PageHeader
+        eyebrow="Operación L2"
+        title="Control rápido de armas"
+        description="Consulte por matrícula y actualice asignación, estado y municiones."
+      />
       <Card className="bg-[#0c0c0c] border-white/5">
         <CardHeader>
-          <CardTitle className="text-sm font-black uppercase tracking-wider text-white">Control rapido de armas</CardTitle>
+          <CardTitle className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white"><Zap className="size-4 text-primary" /> Ajuste operativo</CardTitle>
           <CardDescription className="text-white/60 text-xs">
-            Consulta por matricula y actualiza asignacion, estado y municiones.
+            Verifique siempre el puesto objetivo antes de aplicar el cambio.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -182,7 +189,8 @@ export default function WeaponControlPage() {
             </div>
           </div>
 
-          <div className="rounded border border-white/10 p-3 text-xs text-white/80 space-y-1">
+          <div className="rounded-lg border border-white/10 bg-white/[0.025] p-4 text-xs leading-6 text-white/80">
+            {!selectedWeapon ? <p className="mb-2 flex items-center gap-2 text-amber-200"><ShieldAlert className="size-4" /> Ingrese una matrícula para cargar el equipo.</p> : null}
             <p>
               <span className="text-white/60">Modelo:</span> {String(selectedWeapon?.model ?? "—")} · <span className="text-white/60">Serie:</span>{" "}
               {String(selectedWeapon?.serial ?? "—")}

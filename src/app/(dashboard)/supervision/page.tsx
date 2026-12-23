@@ -44,6 +44,7 @@ import { buildEvidenceBundle, evaluateGeoRisk } from "@/lib/field-intel"
 import { useSearchParams } from "next/navigation"
 import { fetchInternalApi } from "@/lib/internal-api"
 import { runMutationWithOffline } from "@/lib/offline-mutations"
+import { PageHeader } from "@/components/layout/page-header"
 import { downloadDataUrlAsFile, estimateDataUrlSizeKb, openDataUrlInNewTab, optimizeImageFileToDataUrl } from "@/lib/image-utils"
 import {
   SUPERVISION_DRAFT_TTL_MS, GPS_HIGH_ACCURACY_GOAL_M, MAX_SUPERVISION_PHOTOS,
@@ -164,6 +165,8 @@ export default function SupervisionPage() {
   const [whatsappRecipientsLoading, setWhatsappRecipientsLoading] = useState(false)
   const [isSendingWhatsapp, setIsSendingWhatsapp] = useState(false)
   const [visibleReportsLimit, setVisibleReportsLimit] = useState(SUPERVISION_RENDER_PAGE_SIZE)
+  const [historySearch, setHistorySearch] = useState("")
+  const [historyStatus, setHistoryStatus] = useState("TODOS")
   const prefillAppliedRef = useRef(false)
   const contextErrorShownRef = useRef(false)
   const saveLockRef = useRef(false)
@@ -325,7 +328,7 @@ export default function SupervisionPage() {
     return parsed ? parsed.toLocaleDateString() : "---"
   }, [])
 
-  const visibleReports = useMemo(() => {
+  const accessibleReports = useMemo(() => {
     const all = sourceReports
     const uid = String(user?.uid ?? "").trim().toLowerCase()
     const email = String(user?.email ?? "").trim().toLowerCase()
@@ -368,6 +371,23 @@ export default function SupervisionPage() {
     return []
   }, [roleLevel, sourceReports, user])
 
+  const visibleReports = useMemo(() => {
+    const query = historySearch.trim().toLocaleLowerCase()
+    return accessibleReports.filter((report) => {
+      const matchesStatus = historyStatus === "TODOS"
+        || getSupervisionStatusLabel(report.status) === historyStatus
+      const searchable = [
+        report.officerName,
+        report.operationName,
+        report.reviewPost,
+        report.idNumber,
+        report.officerPhone,
+        getSupervisionReportCode(report),
+      ].map((value) => String(value ?? "").toLocaleLowerCase()).join(" ")
+      return matchesStatus && (!query || searchable.includes(query))
+    })
+  }, [accessibleReports, historySearch, historyStatus])
+
   const renderedReports = useMemo(
     () => visibleReports.slice(0, visibleReportsLimit),
     [visibleReports, visibleReportsLimit]
@@ -387,7 +407,7 @@ export default function SupervisionPage() {
 
   useEffect(() => {
     setVisibleReportsLimit(SUPERVISION_RENDER_PAGE_SIZE)
-  }, [user?.uid])
+  }, [user?.uid, historySearch, historyStatus])
 
   useEffect(() => {
     if (prefillAppliedRef.current) return
@@ -1886,13 +1906,12 @@ export default function SupervisionPage() {
       </Dialog>
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between mb-8 gap-4">
-          <div className="space-y-1">
-            <h1 className="text-2xl font-black tracking-tighter text-white uppercase italic flex items-center gap-3">
-              Control de Supervisión
-            </h1>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+        <PageHeader
+          eyebrow="Supervisión en campo"
+          title="Control de supervisión"
+          description="Registre revisiones, evidencias y hallazgos; consulte el historial del equipo en un solo lugar."
+          actions={
+            <>
             <Button variant="outline" size="sm" onClick={handleUseLastRecord} className="border-white/20 text-white hover:bg-white/10 h-10 gap-2 flex-1 sm:flex-none">
               <Plus className="w-4 h-4" /> USAR ULTIMO
             </Button>
@@ -1906,10 +1925,36 @@ export default function SupervisionPage() {
               <TabsTrigger value="list" className="text-[10px] uppercase font-black px-8">Historial</TabsTrigger>
               <TabsTrigger value="new" className="text-[10px] uppercase font-black px-8">Nueva Revision</TabsTrigger>
             </TabsList>
-          </div>
-        </div>
+            </>
+          }
+        />
 
-        <TabsContent value="list">
+        <TabsContent value="list" className="mt-6 space-y-4">
+          <div className="grid gap-3 rounded-xl border border-white/10 bg-[#0c0c0c] p-4 md:grid-cols-[minmax(240px,1fr)_180px_auto] md:items-center">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-white/35" />
+              <Input
+                value={historySearch}
+                onChange={(event) => setHistorySearch(event.target.value)}
+                placeholder="Buscar oficial, puesto, operación, cédula o código"
+                className="h-10 border-white/10 bg-white/[0.035] pl-9"
+              />
+              {historySearch ? (
+                <button type="button" onClick={() => setHistorySearch("")} className="absolute right-3 top-1/2 -translate-y-1/2 text-white/40 hover:text-white" aria-label="Limpiar búsqueda">
+                  <X className="size-4" />
+                </button>
+              ) : null}
+            </div>
+            <Select value={historyStatus} onValueChange={setHistoryStatus}>
+              <SelectTrigger className="h-10 border-white/10 bg-white/[0.035] text-white"><SelectValue placeholder="Estado" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="TODOS">Todos los estados</SelectItem>
+                <SelectItem value="CUMPLIM">Cumplimiento</SelectItem>
+                <SelectItem value="CON NOVEDAD">Con novedad</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-right text-[10px] font-bold uppercase tracking-wider text-white/35">{visibleReports.length} registros</p>
+          </div>
           {activeTab === "list" ? <SupervisionHistory
             reports={renderedReports}
             totalReports={visibleReports.length}
