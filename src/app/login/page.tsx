@@ -11,6 +11,7 @@ import { useSupabase } from "@/supabase"
 import { useToast } from "@/hooks/use-toast"
 import { mapPasswordProviderError, validateStrongPassword } from "@/lib/password-policy"
 import { getDefaultDashboardRoute } from "@/lib/default-dashboard-route"
+import { LoginEnrollmentQr } from "@/components/login-enrollment-qr"
 
 export default function LoginPage() {
   const [isRecoveryMode, setIsRecoveryMode] = useState(false)
@@ -346,6 +347,7 @@ export default function LoginPage() {
 
           {!isRecoveryMode && (
           <div className="flex flex-col gap-3 pt-1 text-center">
+            <LoginEnrollmentQr />
             <button
               type="button"
               onClick={handleForgotPassword}
