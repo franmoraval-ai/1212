@@ -1828,23 +1828,24 @@ function SupervisionForm() {
       {activeTab === "new" && <p role="status" className="text-xs text-amber-300">{processing ? "Procesando fotografías…" : draftStatus}</p>}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <PageHeader
+          wrapActions
           eyebrow="Supervisión en campo"
           title="Control de supervisión"
-          description="Registre revisiones, evidencias y hallazgos; consulte el historial del equipo en un solo lugar."
+          description="Registre revisiones, evidencias y hallazgos. Consulte el historial del equipo en un solo lugar."
           actions={
             <>
-            <Button variant="outline" size="sm" onClick={handleUseLastRecord} className="border-white/20 text-white hover:bg-white/10 h-10 gap-2 flex-1 sm:flex-none">
-              <Plus className="w-4 h-4" /> USAR ULTIMO
+            <Button variant="outline" size="sm" onClick={handleUseLastRecord} className="border-white/20 text-white hover:bg-white/10 h-10 gap-1 px-2 text-xs flex-auto sm:flex-none sm:gap-2 sm:px-3 sm:text-sm">
+              <Plus className="w-4 h-4" /> USAR ÚLTIMO
             </Button>
-            <Button variant="outline" size="sm" onClick={handleExportExcel} className="border-white/20 text-white hover:bg-white/10 h-10 gap-2 flex-1 sm:flex-none">
+            <Button variant="outline" size="sm" onClick={handleExportExcel} className="border-white/20 text-white hover:bg-white/10 h-10 gap-1 px-2 text-xs flex-auto sm:flex-none sm:gap-2 sm:px-3 sm:text-sm">
               <FileSpreadsheet className="w-4 h-4" /> EXCEL
             </Button>
-            <Button variant="outline" size="sm" onClick={handleExportPdf} className="border-white/20 text-white hover:bg-white/10 h-10 gap-2 flex-1 sm:flex-none">
+            <Button variant="outline" size="sm" onClick={handleExportPdf} className="border-white/20 text-white hover:bg-white/10 h-10 gap-1 px-2 text-xs flex-auto sm:flex-none sm:gap-2 sm:px-3 sm:text-sm">
               <FileDown className="w-4 h-4" /> PDF
             </Button>
             <TabsList className="bg-white/5 border border-white/5 h-12 w-full sm:w-auto">
-              <TabsTrigger value="list" className="text-[10px] uppercase font-black px-8">Historial</TabsTrigger>
-              <TabsTrigger value="new" className="text-[10px] uppercase font-black px-8">Nueva Revision</TabsTrigger>
+              <TabsTrigger value="list" className="text-[10px] uppercase font-black flex-1 px-2 sm:flex-none sm:px-6">Historial</TabsTrigger>
+              <TabsTrigger value="new" className="text-[10px] uppercase font-black flex-1 px-2 sm:flex-none sm:px-6">Nueva revisión</TabsTrigger>
             </TabsList>
             </>
           }
