@@ -21,8 +21,6 @@ import {
   IdCard,
   SmartphoneNfc,
   BellRing,
-  Clock3,
-  UserCheck,
   ChevronDown,
   ChevronUp
 } from "lucide-react"
@@ -48,8 +46,8 @@ import { fetchInternalApi } from "@/lib/internal-api"
 import { hasPermission } from "@/lib/access-control"
 import { extractNfcToken } from "@/lib/nfc"
 import { buildAssignedScope, splitAssignedScope } from "@/lib/personnel-assignment"
-import { StatCard } from "@/components/layout/stat-card"
 import { EmptyState } from "@/components/layout/empty-state"
+import { PersonnelMetrics } from "./personnel-metrics"
 
 type SupervisionSeedCandidate = {
   key: string
@@ -1882,34 +1880,18 @@ export default function PersonnelPage() {
       ) : null}
 
       <div className="space-y-6">
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <StatCard
-            label="En línea ahora"
-            value={onlinePersonnel.length}
-            description={onlinePersonnel.slice(0, 3).map((person) => String(person.firstName || "").trim() || "Sin nombre").join(", ") || "Sin usuarios conectados."}
-            icon={UserCheck}
-            tone="success"
-          />
-          <StatCard
-            label="Equipo registrado"
-            value={personnel?.length ?? 0}
-            description={`${personnel?.filter((person) => getRoleLevel(person as unknown as Record<string, unknown>) === 1).length ?? 0} oficiales L1 en el padrón.`}
-            icon={Users}
-          />
-          <StatCard
-            label="Horas L1 · 30 días"
-            value={attendanceLoading ? "..." : formatHoursValue(attendanceSummary?.summary.totalWorkedHours ?? 0)}
-            description={`Promedio por oficial: ${formatHoursValue(attendanceSummary?.summary.averageWorkedHours ?? 0)}.`}
-            icon={Clock3}
-            tone="warning"
-          />
-          <StatCard
-            label="Días laborados · 30 días"
-            value={attendanceLoading ? "..." : attendanceSummary?.summary.totalWorkedDays ?? 0}
-            description={`${attendanceSummary?.summary.totalCompletedShifts ?? 0} turnos cerrados · ${attendanceSummary?.summary.totalOpenShifts ?? 0} abiertos.`}
-            icon={ShieldCheck}
-          />
-        </div>
+        <PersonnelMetrics
+          onlineCount={onlinePersonnel.length}
+          onlineNames={onlinePersonnel.slice(0, 3).map((person) => String(person.firstName || "").trim() || "Sin nombre").join(", ")}
+          personnelCount={personnel?.length ?? 0}
+          l1Count={personnel?.filter((person) => getRoleLevel(person as unknown as Record<string, unknown>) === 1).length ?? 0}
+          workedHours={formatHoursValue(attendanceSummary?.summary.totalWorkedHours ?? 0)}
+          averageHours={formatHoursValue(attendanceSummary?.summary.averageWorkedHours ?? 0)}
+          workedDays={attendanceSummary?.summary.totalWorkedDays ?? 0}
+          completedShifts={attendanceSummary?.summary.totalCompletedShifts ?? 0}
+          openShifts={attendanceSummary?.summary.totalOpenShifts ?? 0}
+          loading={attendanceLoading}
+        />
 
         <Card className="overflow-hidden border-white/10 bg-[#0c0c0c] shadow-[0_20px_55px_rgba(0,0,0,0.22)]">
           <CardHeader className="pb-4 px-4 md:px-6">

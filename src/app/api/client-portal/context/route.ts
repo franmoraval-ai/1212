@@ -2,6 +2,8 @@ import { NextResponse } from "next/server"
 import { loadClientPortalScope } from "@/lib/client-portal"
 import { getAuthenticatedActor } from "@/lib/server-auth"
 
+const RECORD_LIMIT = 500
+
 type SupervisionRow = {
   id: string
   created_at?: string | null
@@ -163,7 +165,7 @@ export async function GET(request: Request) {
       .gte("created_at", range.fromIso)
       .lt("created_at", range.toExclusiveIso)
       .order("created_at", { ascending: false })
-      .limit(500),
+      .limit(RECORD_LIMIT + 1),
     admin
       .from("round_reports")
       .select("id,created_at,started_at,ended_at,round_name,post_name,officer_name,status,checkpoints_total,checkpoints_completed")
@@ -171,7 +173,7 @@ export async function GET(request: Request) {
       .gte("created_at", range.fromIso)
       .lt("created_at", range.toExclusiveIso)
       .order("created_at", { ascending: false })
-      .limit(500),
+      .limit(RECORD_LIMIT + 1),
     admin
       .from("attendance_logs")
       .select("id,station_post_name,officer_name,check_in_at,check_out_at,worked_minutes")
@@ -179,14 +181,14 @@ export async function GET(request: Request) {
       .gte("check_in_at", range.fromIso)
       .lt("check_in_at", range.toExclusiveIso)
       .order("check_in_at", { ascending: false })
-      .limit(500),
+      .limit(RECORD_LIMIT + 1),
     admin
       .from("attendance_logs")
       .select("id,station_post_name,station_label,officer_name,check_in_at,check_out_at")
       .in("station_post_name", postNames)
       .is("check_out_at", null)
       .order("check_in_at", { ascending: false })
-      .limit(500),
+      .limit(RECORD_LIMIT + 1),
   ])
 
   const queryError = supervisionsResult.error ?? roundsResult.error ?? attendanceResult.error ?? openShiftsResult.error
@@ -194,7 +196,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "No se pudo cargar la información de la operación cliente." }, { status: 500 })
   }
 
-  const supervisions = ((supervisionsResult.data ?? []) as SupervisionRow[]).map((row) => ({
+  const supervisionsTruncated = (supervisionsResult.data?.length ?? 0) > RECORD_LIMIT
+  const roundsTruncated = (roundsResult.data?.length ?? 0) > RECORD_LIMIT
+  const attendanceTruncated = (attendanceResult.data?.length ?? 0) > RECORD_LIMIT
+  const supervisions = ((supervisionsResult.data ?? []).slice(0, RECORD_LIMIT) as SupervisionRow[]).map((row) => ({
     id: String(row.id),
     occurredAt: row.event_occurred_at ?? row.created_at ?? null,
     postName: String(row.review_post ?? ""),
@@ -203,7 +208,7 @@ export async function GET(request: Request) {
     type: String(row.type ?? ""),
     observations: String(row.observations ?? ""),
   }))
-  const rounds = ((roundsResult.data ?? []) as RoundRow[]).map((row) => ({
+  const rounds = ((roundsResult.data ?? []).slice(0, RECORD_LIMIT) as RoundRow[]).map((row) => ({
     id: String(row.id),
     occurredAt: row.started_at ?? row.created_at ?? null,
     endedAt: row.ended_at ?? null,
@@ -214,7 +219,7 @@ export async function GET(request: Request) {
     checkpointsTotal: Number(row.checkpoints_total ?? 0),
     checkpointsCompleted: Number(row.checkpoints_completed ?? 0),
   }))
-  const attendance = ((attendanceResult.data ?? []) as AttendanceRow[]).map((row) => ({
+  const attendance = ((attendanceResult.data ?? []).slice(0, RECORD_LIMIT) as AttendanceRow[]).map((row) => ({
     id: String(row.id),
     postName: String(row.station_post_name ?? ""),
     officerName: String(row.officer_name ?? ""),
@@ -244,6 +249,11 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     generatedAt: new Date().toISOString(),
+    warnings: [
+      ...(supervisionsTruncated ? ["El período contiene más de 500 supervisiones; se muestran las más recientes."] : []),
+      ...(roundsTruncated ? ["El período contiene más de 500 rondas; se muestran las más recientes."] : []),
+      ...(attendanceTruncated ? ["El período contiene más de 500 turnos; se muestran los más recientes."] : []),
+    ],
     windowDays: range.days,
     dateRange: { from: range.fromDate, to: range.toDate },
     operation: { name: operationName, posts: postNames },

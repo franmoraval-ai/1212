@@ -144,6 +144,11 @@ export default function ClientPortalPage() {
       </section>
 
       {error ? <div className="border border-red-400/25 bg-red-400/10 p-4 text-sm text-red-100">{error.message}</div> : null}
+      {data?.warnings?.length ? (
+        <div className="rounded-lg border border-amber-300/20 bg-amber-300/[0.07] p-4 text-sm leading-6 text-amber-100">
+          {data.warnings.join(" ")}
+        </div>
+      ) : null}
       {isLoading && !data ? <div className="flex h-52 items-center justify-center text-white/55"><Loader2 className="mr-2 size-5 animate-spin" />Cargando operación...</div> : null}
 
       {data ? (
@@ -200,13 +205,13 @@ export default function ClientPortalPage() {
               <TabsTrigger value="attendance" className="rounded-none border-b-2 border-transparent px-4 py-3 text-xs data-[state=active]:border-amber-300 data-[state=active]:bg-transparent data-[state=active]:text-white">Asistencia</TabsTrigger>
             </TabsList>
 
-            <TabsContent value="rounds" className="border border-white/10 bg-white/[0.02]">
+            <TabsContent value="rounds" className="overflow-x-auto border border-white/10 bg-white/[0.02]">
               <Table><TableHeader><TableRow className="border-white/10"><TableHead>Fecha</TableHead><TableHead>Puesto</TableHead><TableHead>Ronda</TableHead><TableHead>Oficial</TableHead><TableHead>Avance</TableHead><TableHead>Estado</TableHead></TableRow></TableHeader><TableBody>{data.rounds.length ? data.rounds.map((row) => <TableRow key={row.id} className="border-white/5"><TableCell>{formatDateTime(row.occurredAt)}</TableCell><TableCell>{row.postName}</TableCell><TableCell>{row.roundName}</TableCell><TableCell>{row.officerName}</TableCell><TableCell className="font-black text-emerald-300">{row.checkpointsCompleted}/{row.checkpointsTotal}</TableCell><TableCell><Badge variant="outline" className="border-white/15 text-white/70">{row.status || "Registrada"}</Badge></TableCell></TableRow>) : <EmptyRows label="rondas" />}</TableBody></Table>
             </TabsContent>
-            <TabsContent value="supervisions" className="border border-white/10 bg-white/[0.02]">
+            <TabsContent value="supervisions" className="overflow-x-auto border border-white/10 bg-white/[0.02]">
               <Table><TableHeader><TableRow className="border-white/10"><TableHead>Fecha</TableHead><TableHead>Puesto</TableHead><TableHead>Oficial</TableHead><TableHead>Tipo</TableHead><TableHead>Estado</TableHead></TableRow></TableHeader><TableBody>{data.supervisions.length ? data.supervisions.map((row) => <TableRow key={row.id} className="border-white/5"><TableCell>{formatDateTime(row.occurredAt)}</TableCell><TableCell>{row.postName}</TableCell><TableCell>{row.officerName}</TableCell><TableCell>{row.type || "Revisión"}</TableCell><TableCell><Badge variant="outline" className="border-white/15 text-white/70">{row.status || "Registrada"}</Badge></TableCell></TableRow>) : <EmptyRows label="supervisiones" />}</TableBody></Table>
             </TabsContent>
-            <TabsContent value="attendance" className="border border-white/10 bg-white/[0.02]">
+            <TabsContent value="attendance" className="overflow-x-auto border border-white/10 bg-white/[0.02]">
               <Table><TableHeader><TableRow className="border-white/10"><TableHead>Entrada</TableHead><TableHead>Salida</TableHead><TableHead>Puesto</TableHead><TableHead>Oficial</TableHead><TableHead>Duración</TableHead><TableHead>Estado</TableHead></TableRow></TableHeader><TableBody>{data.attendance.length ? data.attendance.map((row) => <TableRow key={row.id} className="border-white/5"><TableCell>{formatDateTime(row.checkInAt)}</TableCell><TableCell>{formatDateTime(row.checkOutAt)}</TableCell><TableCell>{row.postName}</TableCell><TableCell>{row.officerName}</TableCell><TableCell>{formatDuration(row.workedMinutes)}</TableCell><TableCell><Badge variant="outline" className={row.checkOutAt ? "border-white/15 text-white/60" : "border-emerald-300/30 text-emerald-200"}>{row.checkOutAt ? "Cerrado" : "En curso"}</Badge></TableCell></TableRow>) : <EmptyRows label="turnos" />}</TableBody></Table>
             </TabsContent>
           </Tabs>
